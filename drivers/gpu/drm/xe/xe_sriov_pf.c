@@ -146,6 +146,27 @@ int xe_sriov_pf_init_late(struct xe_device *xe)
 }
 
 /**
+ * xe_sriov_pf_wait_restart() - Wait for PF restart workers.
+ * @xe: the PF &xe_device
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_sriov_pf_wait_restart(struct xe_device *xe)
+{
+	struct xe_gt *gt;
+	unsigned int id;
+	int err;
+
+	for_each_gt(gt, xe, id) {
+		err = xe_gt_sriov_pf_wait_ready(gt);
+		if (err)
+			return err;
+	}
+
+	return 0;
+}
+
+/**
  * xe_sriov_pf_wait_ready() - Wait until PF is ready to operate.
  * @xe: the &xe_device to test
  *
@@ -155,20 +176,10 @@ int xe_sriov_pf_init_late(struct xe_device *xe)
  */
 int xe_sriov_pf_wait_ready(struct xe_device *xe)
 {
-	struct xe_gt *gt;
-	unsigned int id;
-	int err;
-
 	if (xe_wedged(xe))
 		return -ECANCELED;
 
-	for_each_gt(gt, xe, id) {
-		err = xe_gt_sriov_pf_wait_ready(gt);
-		if (err)
-			return err;
-	}
-
-	return 0;
+	return xe_sriov_pf_wait_restart(xe);
 }
 
 /**

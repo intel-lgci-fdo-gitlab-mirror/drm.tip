@@ -1543,6 +1543,9 @@ int xe_device_resume(struct xe_device *xe, bool flr)
 	if (flr) {
 		if (err)
 			return err;
+
+		if (IS_SRIOV_PF(xe))
+			xe_sriov_pf_wait_restart(xe);
 	} else {
 		/*
 		 * Try to bring up display before bailing from GT resume failure,
