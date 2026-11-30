@@ -262,8 +262,9 @@ int xe_vm_validate_protected(struct xe_vm *vm);
 static inline void xe_vm_queue_rebind_worker(struct xe_vm *vm)
 {
 	xe_assert(vm->xe, xe_vm_in_preempt_fence_mode(vm));
-	queue_work_node(dev_to_node(vm->xe->drm.dev), vm->xe->rebind_wq,
-			&vm->preempt.rebind_work);
+	if (queue_work_node(dev_to_node(vm->xe->drm.dev), vm->xe->rebind_wq,
+			    &vm->preempt.rebind_work))
+		xe_vm_get(vm);
 }
 
 /**

@@ -586,14 +586,14 @@ static void preempt_rebind_work_func(struct work_struct *w)
 	if (xe_vm_is_closed_or_banned(vm)) {
 		up_write(&vm->lock);
 		trace_xe_vm_rebind_worker_exit(vm);
-		return;
+		goto out_put_vm;
 	}
 
 	if (!try_wait_for_completion(&vm->xe->pm_block) && vm_suspend_rebind_worker(vm)) {
 		up_write(&vm->lock);
 		/* We don't actually block but don't make progress. */
 		xe_pm_might_block_on_suspend();
-		return;
+		goto out_put_vm;
 	}
 
 	if (xe_vm_userptr_check_repin(vm)) {
@@ -669,7 +669,7 @@ out_unlock_outer:
 		free_preempt_fences(&preempt_fences);
 		xe_vm_queue_rebind_worker(vm);
 		trace_xe_vm_rebind_worker_exit(vm);
-		return;
+		goto out_put_vm;
 	}
 
 	xe_vm_rebind_worker_reset_inject(vm);
@@ -683,6 +683,8 @@ out_unlock_outer:
 	free_preempt_fences(&preempt_fences);
 
 	trace_xe_vm_rebind_worker_exit(vm);
+out_put_vm:
+	xe_vm_put(vm);
 }
 
 /**
@@ -2108,9 +2110,6 @@ static void vm_destroy_work_func(struct work_struct *w)
 
 	/* xe_vm_close_and_put was not called? */
 	xe_assert(xe, !vm->size);
-
-	if (xe_vm_in_preempt_fence_mode(vm))
-		flush_work(&vm->preempt.rebind_work);
 
 	mutex_destroy(&vm->snap_mutex);
 
