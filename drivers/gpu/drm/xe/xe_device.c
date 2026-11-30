@@ -71,6 +71,7 @@
 #include "xe_soc_remapper.h"
 #include "xe_survivability_mode.h"
 #include "xe_sriov.h"
+#include "xe_sriov_pf.h"
 #include "xe_sriov_vf_ccs.h"
 #include "xe_svm.h"
 #include "xe_sysctrl.h"
@@ -1496,6 +1497,10 @@ int xe_device_resume(struct xe_device *xe, bool flr)
 		err = xe_bo_restore_map(xe);
 		if (err)
 			return err;
+
+		/* Failed VF recovery only affects VFs, don't fail the PF FLR */
+		if (IS_SRIOV_PF(xe))
+			xe_sriov_pf_recover_vfs(xe);
 
 		for_each_gt(gt, xe, id) {
 			err = xe_gt_reinit(gt);

@@ -11,6 +11,7 @@
 #include "xe_configfs.h"
 #include "xe_device.h"
 #include "xe_gt_sriov_pf.h"
+#include "xe_gt_sriov_pf_config.h"
 #include "xe_module.h"
 #include "xe_sriov.h"
 #include "xe_sriov_pf.h"
@@ -168,6 +169,30 @@ int xe_sriov_pf_wait_ready(struct xe_device *xe)
 	}
 
 	return 0;
+}
+
+/**
+ * xe_sriov_pf_recover_vfs() - Recover provisioned VFs after PF FLR.
+ * @xe: the PF &xe_device
+ *
+ * Call once LMEM is accessible and before the GTs resume.
+ *
+ * Return: 0 on success or the first error reported by a tile.
+ */
+int xe_sriov_pf_recover_vfs(struct xe_device *xe)
+{
+	struct xe_tile *tile;
+	int ret = 0;
+	u8 id;
+
+	for_each_tile(tile, xe, id) {
+		int err;
+
+		err = xe_gt_sriov_pf_config_recover(tile->primary_gt);
+		ret = ret ?: err;
+	}
+
+	return ret;
 }
 
 /**

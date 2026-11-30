@@ -31,6 +31,7 @@
 #include "xe_lmtt.h"
 #include "xe_migrate.h"
 #include "xe_sriov.h"
+#include "xe_sriov_pf_helpers.h"
 #include "xe_ttm_vram_mgr.h"
 #include "xe_vram_types.h"
 
@@ -3420,6 +3421,82 @@ int xe_gt_sriov_pf_config_init(struct xe_gt *gt)
 		return err;
 
 	return devm_add_action_or_reset(xe->drm.dev, fini_config, gt);
+}
+
+static void pf_reassign_ggtt(struct xe_tile *tile)
+{
+	struct xe_device *xe = tile_to_xe(tile);
+	unsigned int total_vfs = xe_sriov_pf_get_totalvfs(xe);
+	unsigned int n;
+
+	xe_assert(xe, IS_SRIOV_PF(xe));
+
+	for (n = 1; n <= total_vfs; n++) {
+		struct xe_gt *gt = tile->primary_gt;
+		struct xe_gt_sriov_config *config;
+
+		config = pf_pick_vf_config(gt, n);
+		pf_sanitize_ggtt(config->ggtt_region, n);
+	}
+}
+
+static int pf_rebuild_lmtt(struct xe_tile *tile)
+{
+	struct xe_lmtt *lmtt = &tile->sriov.pf.lmtt;
+	struct xe_device *xe = tile_to_xe(tile);
+	unsigned int total_vfs = xe_sriov_pf_get_totalvfs(xe);
+	unsigned int n;
+	int err;
+
+	xe_assert(xe, xe_device_has_lmtt(xe));
+	xe_assert(xe, IS_SRIOV_PF(xe));
+
+	err = xe_lmtt_reinit_pages(lmtt);
+	if (err)
+		return err;
+
+	for (n = 1; n <= total_vfs; n++) {
+		err = pf_populate_lmtt_pages(tile, n);
+		if (err)
+			return err;
+	}
+
+	return 0;
+}
+
+/**
+ * xe_gt_sriov_pf_config_recover() - Recover VF GGTT and LMTT after PF FLR.
+ * @gt: the &xe_gt (can't be media)
+ *
+ * VF GGTT ownership and LMTT are lost on PF FLR. Restore them from the
+ * existing VF provisioning, before VF configurations are pushed to GuC.
+ *
+ * This function can only be called on PF.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_config_recover(struct xe_gt *gt)
+{
+	struct xe_tile *tile = gt_to_tile(gt);
+	struct xe_device *xe = gt_to_xe(gt);
+
+	xe_gt_assert(gt, xe_gt_is_main_type(gt));
+
+	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
+
+	pf_reassign_ggtt(tile);
+
+	if (xe_device_has_lmtt(xe)) {
+		int err;
+
+		err = pf_rebuild_lmtt(tile);
+		if (unlikely(err)) {
+			xe_tile_sriov_err(tile, "Failed to rebuild LMTT (%pe)\n", ERR_PTR(err));
+			return err;
+		}
+	}
+
+	return 0;
 }
 
 /**
