@@ -264,6 +264,8 @@ static void xe_pci_reset_prepare(struct pci_dev *pdev)
 		return;
 	}
 
+	xe_sriov_pre_flr(xe);
+
 	/*
 	 * The hardware could be in corrupted state and access unreliable, but we try to
 	 * update data structures and cleanup any pending work to avoid side effects during

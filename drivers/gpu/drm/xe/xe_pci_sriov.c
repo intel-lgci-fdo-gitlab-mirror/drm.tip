@@ -307,3 +307,41 @@ struct pci_dev *xe_pci_sriov_get_vf_pdev(struct pci_dev *pdev, unsigned int vfid
 					   pdev->bus->number,
 					   pci_iov_virtfn_devfn(pdev, vfid - 1));
 }
+
+/**
+ * xe_pci_sriov_save_vfs_state() - Save PCI state of all enabled VFs.
+ * @pdev: the PF's &pci_dev
+ */
+void xe_pci_sriov_save_vfs_state(struct pci_dev *pdev)
+{
+	unsigned int num_vfs = pci_num_vf(pdev);
+	struct pci_dev *vf_pdev;
+	unsigned int n;
+
+	for (n = 1; n <= num_vfs; n++) {
+		vf_pdev = xe_pci_sriov_get_vf_pdev(pdev, n);
+		if (!vf_pdev)
+			continue;
+		pci_save_state(vf_pdev);
+		pci_dev_put(vf_pdev);
+	}
+}
+
+/**
+ * xe_pci_sriov_restore_vfs_state() - Restore PCI state of all enabled VFs.
+ * @pdev: the PF's &pci_dev
+ */
+void xe_pci_sriov_restore_vfs_state(struct pci_dev *pdev)
+{
+	unsigned int num_vfs = pci_num_vf(pdev);
+	struct pci_dev *vf_pdev;
+	unsigned int n;
+
+	for (n = 1; n <= num_vfs; n++) {
+		vf_pdev = xe_pci_sriov_get_vf_pdev(pdev, n);
+		if (!vf_pdev)
+			continue;
+		pci_restore_state(vf_pdev);
+		pci_dev_put(vf_pdev);
+	}
+}

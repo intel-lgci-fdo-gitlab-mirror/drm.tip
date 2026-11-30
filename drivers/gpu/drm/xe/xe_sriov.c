@@ -13,8 +13,10 @@
 #include "xe_device.h"
 #include "xe_gt_sriov_vf.h"
 #include "xe_mmio.h"
+#include "xe_pci_sriov.h"
 #include "xe_sriov.h"
 #include "xe_sriov_pf.h"
+#include "xe_sriov_pf_helpers.h"
 #include "xe_sriov_vf.h"
 #include "xe_sriov_vf_ccs.h"
 
@@ -177,6 +179,18 @@ int xe_sriov_init_late(struct xe_device *xe)
 }
 
 /**
+ * xe_sriov_pre_flr() - Perform SR-IOV specific pre-FLR actions.
+ * @xe: the &xe_device
+ *
+ * This function should be called before PCIe FLR.
+ */
+void xe_sriov_pre_flr(struct xe_device *xe)
+{
+	if (IS_SRIOV_PF(xe) && xe_sriov_pf_num_vfs(xe))
+		xe_pci_sriov_save_vfs_state(to_pci_dev(xe->drm.dev));
+}
+
+/**
  * xe_sriov_post_flr() - Perform SR-IOV specific post-FLR actions.
  * @xe: the &xe_device
  *
@@ -190,6 +204,9 @@ int xe_sriov_post_flr(struct xe_device *xe)
 	struct xe_gt *gt;
 	int err;
 	u8 id;
+
+	if (IS_SRIOV_PF(xe) && xe_sriov_pf_num_vfs(xe))
+		xe_pci_sriov_restore_vfs_state(to_pci_dev(xe->drm.dev));
 
 	if (IS_SRIOV_VF(xe)) {
 		/*
