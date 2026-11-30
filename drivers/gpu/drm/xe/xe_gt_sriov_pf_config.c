@@ -1620,16 +1620,42 @@ static void pf_reset_vf_lmtt(struct xe_device *xe, unsigned int vfid)
 	}
 }
 
+static int pf_populate_lmtt_pages(struct xe_tile *tile, unsigned int vfid)
+{
+	struct xe_lmtt *lmtt = &tile->sriov.pf.lmtt;
+	struct xe_device *xe = tile_to_xe(tile);
+	struct xe_gt *gt;
+	unsigned int gtid;
+	u64 offset;
+
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+
+	offset = 0;
+	for_each_gt_with_type(gt, xe, gtid, BIT(XE_GT_TYPE_MAIN)) {
+		struct xe_gt_sriov_config *config;
+		struct xe_bo *bo;
+		int err;
+
+		config = pf_pick_vf_config(gt, vfid);
+		bo = config->lmem_obj;
+		if (!bo)
+			continue;
+
+		err = xe_lmtt_populate_pages(lmtt, vfid, bo, offset);
+		if (err)
+			return err;
+		offset += xe_bo_size(bo);
+	}
+
+	return 0;
+}
+
 static int pf_update_vf_lmtt(struct xe_device *xe, unsigned int vfid)
 {
-	struct xe_gt_sriov_config *config;
 	struct xe_tile *tile;
 	struct xe_lmtt *lmtt;
-	struct xe_bo *bo;
-	struct xe_gt *gt;
-	u64 total, offset;
-	unsigned int gtid;
 	unsigned int tid;
+	u64 total;
 	int err;
 
 	xe_assert(xe, xe_device_has_lmtt(xe));
@@ -1650,18 +1676,9 @@ static int pf_update_vf_lmtt(struct xe_device *xe, unsigned int vfid)
 		if (err)
 			goto fail;
 
-		offset = 0;
-		for_each_gt_with_type(gt, xe, gtid, BIT(XE_GT_TYPE_MAIN)) {
-			config = pf_pick_vf_config(gt, vfid);
-			bo = config->lmem_obj;
-			if (!bo)
-				continue;
-
-			err = xe_lmtt_populate_pages(lmtt, vfid, bo, offset);
-			if (err)
-				goto fail;
-			offset += xe_bo_size(bo);
-		}
+		err = pf_populate_lmtt_pages(tile, vfid);
+		if (err)
+			goto fail;
 	}
 
 	pf_force_lmtt_invalidate(xe);
