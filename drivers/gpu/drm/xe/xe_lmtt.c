@@ -485,6 +485,66 @@ out_free_pt:
 	return err;
 }
 
+static void lmtt_rewrite_tree(struct xe_lmtt *lmtt, struct xe_lmtt_pt *pd)
+{
+	unsigned int i, num_entries;
+
+	num_entries = lmtt->ops->lmtt_pte_num(pd->level);
+
+	for (i = 0; i < num_entries; i++) {
+		struct xe_lmtt_pt *pt = pd->entries[i];
+		u64 pt_addr, pde;
+
+		/* VF page tables are allocated contiguously from offset 0 */
+		if (!pt)
+			break;
+
+		pt_addr = xe_bo_main_addr(pt->bo, XE_PAGE_SIZE);
+		pde = lmtt->ops->lmtt_pte_encode(pt_addr, pd->level);
+
+		lmtt_write_pte(lmtt, pd, pde, i);
+
+		if (pt->level != 0)
+			lmtt_rewrite_tree(lmtt, pt);
+	}
+}
+
+/**
+ * xe_lmtt_reinit_pages() - Reinit LMTT page table tree.
+ * @lmtt: the &xe_lmtt to update
+ *
+ * This function rewrites existing LMTT page table tree for all VFs.
+ * Leaf entries are not populated, see xe_lmtt_populate_pages().
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_lmtt_reinit_pages(struct xe_lmtt *lmtt)
+{
+	struct xe_lmtt_pt *pd = lmtt->pd;
+	unsigned int n, num_entries;
+	struct xe_lmtt_pt *pt;
+	u64 pt_addr, pde;
+
+	lmtt_assert(lmtt, pd);
+
+	num_entries = lmtt->ops->lmtt_pte_num(pd->level);
+
+	for (n = 1; n < num_entries; n++) {
+		pt = pd->entries[n];
+		if (!pt)
+			continue;
+
+		pt_addr = xe_bo_main_addr(pt->bo, XE_PAGE_SIZE);
+		pde = lmtt->ops->lmtt_pte_encode(pt_addr, pd->level);
+
+		lmtt_write_pte(lmtt, pd, pde, n);
+		if (pt->level != 0)
+			lmtt_rewrite_tree(lmtt, pt);
+	}
+
+	return 0;
+}
+
 static struct xe_lmtt_pt *lmtt_leaf_pt(struct xe_lmtt *lmtt, unsigned int vfid, u64 addr)
 {
 	struct xe_lmtt_pt *pd = lmtt->pd;
