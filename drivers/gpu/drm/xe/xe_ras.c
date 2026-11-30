@@ -41,6 +41,11 @@
  */
 #define  GLOBAL_UNCORR_ERROR		2
 
+/* Cause of core compute errors */
+#define CORE_COMPUTE_CAUSE_TYPE		GENMASK(11, 9)
+#define  CAUSE_ADDRESS_RANGE_ERROR	2
+#define  CAUSE_PAGE_WALKER_ERROR	3
+
 /* Severity of detected errors  */
 enum xe_ras_severity {
 	XE_RAS_SEV_NOT_SUPPORTED = 0,
@@ -560,12 +565,20 @@ static u8 handle_core_compute_errors(struct xe_device *xe, struct xe_ras_error_a
 {
 	struct xe_ras_compute_error *error_info = (void *)arr->details;
 	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
-	u8 uncorr_type;
+	u32 cause = arr->counter.product.cause.cause;
+	u8 uncorr_type, cause_type;
 
 	uncorr_type = FIELD_GET(CORE_COMPUTE_UNCORR_TYPE, error_info->log_header);
+	cause_type = FIELD_GET(CORE_COMPUTE_CAUSE_TYPE, cause);
 
-	xe_log_comp(xe, cper_sev, CORE_COMPUTE, &arr->counter, sizeof(arr->counter),
-		    "Uncorrectable error detected, type %u\n", uncorr_type);
+	if (cause_type == CAUSE_ADDRESS_RANGE_ERROR || cause_type == CAUSE_PAGE_WALKER_ERROR) {
+		xe_log_comp_info(xe, CORE_COMPUTE, &arr->counter, sizeof(arr->counter),
+				 "Uncorrectable error detected: considered a software error,"
+				 " usually caused by application programming\n");
+	} else {
+		xe_log_comp(xe, cper_sev, CORE_COMPUTE, &arr->counter, sizeof(arr->counter),
+			    "Uncorrectable error detected, type %u\n", uncorr_type);
+	}
 
 	/* Request a reset if error is global */
 	if (uncorr_type == GLOBAL_UNCORR_ERROR)
