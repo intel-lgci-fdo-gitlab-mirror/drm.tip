@@ -4,13 +4,14 @@
  */
 
 #include <linux/delay.h>
-#include <linux/dev_printk.h>
 #include <linux/err.h>
 #include <linux/i2c.h>
 #include <linux/pci_ids.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/workqueue.h>
+
+#include <drm/drm_print.h>
 
 #include "regs/xe_i2c_regs.h"
 
@@ -115,6 +116,8 @@ static void xe_amc_work(struct work_struct *work)
 	u8 alert_reason = AMC_ALERT_UNKNOWN;
 	struct amc_response response;
 	struct i2c_client *client;
+	const char *alert_str;
+	unsigned long recovery = 0;
 	int ret;
 
 	xe_pm_runtime_get(xe);
@@ -125,7 +128,7 @@ static void xe_amc_work(struct work_struct *work)
 
 	ret = i2c_master_send(client, (u8 *)request, sizeof(*request));
 	if (ret < 0) {
-		dev_err(&client->dev, "failed to send request (%d)\n", ret);
+		drm_err(&xe->drm, "failed to send request (%d)\n", ret);
 		goto out_reassert_interrupt;
 	}
 
@@ -134,45 +137,51 @@ static void xe_amc_work(struct work_struct *work)
 
 	ret = i2c_master_recv(client, (u8 *)&response, sizeof(response));
 	if (ret < 0) {
-		dev_err(&client->dev, "failed to read response (%d)\n", ret);
+		drm_err(&xe->drm, "failed to read response (%d)\n", ret);
 		goto out_reassert_interrupt;
 	}
 
 	if (!response.header.len) {
-		dev_err(&client->dev, "empty response from AMC\n");
+		drm_err(&xe->drm, "empty response from AMC\n");
 		goto out_reassert_interrupt;
 	}
 
 	if (memcmp(&response.message, &request->message, sizeof(struct amc_message))) {
-		dev_err(&client->dev, "response does not match the request\n");
+		drm_err(&xe->drm, "response does not match the request\n");
 		goto out_reassert_interrupt;
 	}
 
 	if (response.error) {
-		dev_err(&client->dev, "AMC error 0x%02x\n", response.error);
+		drm_err(&xe->drm, "AMC error 0x%02x\n", response.error);
 		goto out_reassert_interrupt;
 	}
 
 	alert_reason = response.value;
-	dev_dbg(&client->dev, "Alert reason: %d\n", alert_reason);
+	drm_dbg(&xe->drm, "Alert reason: %d\n", alert_reason);
 
 out_reassert_interrupt:
 	xe_mmio_rmw32(amc->i2c->mmio, I2C_CONFIG_CMD, PCI_COMMAND_INTX_DISABLE, 0);
 
 	switch (alert_reason) {
 	case AMC_ALERT_FW_DOWNLOAD:
-	case AMC_ALERT_THERMAL_TRIP:
 	case AMC_ALERT_OOB_REQUEST:
 	case AMC_ALERT_OOB_RESET:
 	case AMC_ALERT_CATERR:
-		dev_warn(amc->i2c->drm_dev, "AMC Alert: %s\n", amc_alert[alert_reason]);
-		xe_wedge_declare(i2c_client_to_xe_device(client),
-				 DRM_WEDGE_RECOVERY_REBIND | DRM_WEDGE_RECOVERY_BUS_RESET);
+		alert_str = amc_alert[alert_reason];
+		recovery = DRM_WEDGE_RECOVERY_REBIND | DRM_WEDGE_RECOVERY_BUS_RESET;
+		break;
+	case AMC_ALERT_THERMAL_TRIP:
+		alert_str = amc_alert[alert_reason];
+		recovery = DRM_WEDGE_RECOVERY_COLD_RESET;
 		break;
 	default:
-		dev_warn(amc->i2c->drm_dev, "unknown AMC alert: %d\n", alert_reason);
+		alert_str = "unknown";
 		break;
 	}
+
+	drm_warn(&xe->drm, "AMC Alert: %s (%u)\n", alert_str, alert_reason);
+	if (recovery)
+		xe_wedge_declare(xe, recovery);
 
 	xe_pm_runtime_put(xe);
 }
