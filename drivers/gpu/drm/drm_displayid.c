@@ -245,3 +245,10 @@ bool displayid_is_block(const struct displayid_block *block,
 	else
 		return displayid_data_block_id_is_v2(data_block_id);
 }
+
+bool displayid_is_cta_block(const struct displayid_block *block,
+			    const struct displayid_iter *iter)
+{
+	/* Works for both DATA_BLOCK_CTA and DATA_BLOCK_2_CTA_DISPLAY_ID */
+	return displayid_is_block(block, iter, DATA_BLOCK_CTA);
+}
