@@ -3157,6 +3157,8 @@ static void guc_exec_queue_start(struct xe_exec_queue *q)
 						     xe_lrc_ring_head(q->lrc[i]));
 			}
 		}
+		/* Undo a prior xe_sched_tdr_queue_imm() zeroing the timeout */
+		xe_sched_reinit(sched);
 		xe_sched_resubmit_jobs(sched);
 	}
 
