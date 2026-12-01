@@ -97,11 +97,18 @@ struct displayid_header {
 	u8 ext_count;
 } __packed;
 
+#define DISPLAYID_BLOCK_REV_MASK		0x07
+
 struct displayid_block {
 	u8 tag;
-	u8 rev;
+	u8 rev;			/* see DISPLAYID_BLOCK_REV_MASK */
 	u8 num_bytes;
 } __packed;
+
+static inline int displayid_block_rev(const struct displayid_block *block)
+{
+	return block->rev & DISPLAYID_BLOCK_REV_MASK;
+}
 
 struct displayid_tiled_block {
 	struct displayid_block base;
