@@ -122,7 +122,7 @@ void xe_sysctrl_irq_handler(struct xe_device *xe, u32 master_ctl)
 		return;
 
 	if (master_ctl & SYSCTRL_IRQ)
-		schedule_work(&sc->work);
+		queue_work(xe->ras.state.ras_wq, &sc->work);
 }
 
 /**

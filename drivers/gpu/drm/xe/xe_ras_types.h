@@ -536,5 +536,7 @@ struct xe_ras_state {
 	u32 max_pages;
 	/** @offlined_pages: XArray of pages offlined by firmware */
 	struct xarray offlined_pages;
+	/** @ras_wq: Workqueue for serializing RAS workers */
+	struct workqueue_struct *ras_wq;
 };
 #endif

@@ -1452,8 +1452,11 @@ static const struct attribute_group gpu_health_group = {
 static void ras_fini(void *arg)
 {
 	struct xe_device *xe = arg;
+	struct xe_ras_state *state = &xe->ras.state;
 
-	xa_destroy(&xe->ras.state.offlined_pages);
+	destroy_workqueue(state->ras_wq);
+	if (xe->info.has_sysctrl)
+		xa_destroy(&state->offlined_pages);
 }
 
 /**
@@ -1499,6 +1502,17 @@ void xe_ras_set_aer_internal_error(struct xe_device *xe)
 }
 
 /**
+ * xe_ras_suspend() - Flush workqueue
+ * @xe: xe device instance
+ *
+ * Flush the RAS workqueue.
+ */
+void xe_ras_suspend(struct xe_device *xe)
+{
+	flush_workqueue(xe->ras.state.ras_wq);
+}
+
+/**
  * xe_ras_init - Initialize Xe RAS
  * @xe: xe device instance
  *
@@ -1512,6 +1526,14 @@ int xe_ras_init(struct xe_device *xe)
 	int ret;
 
 	xe_drm_ras_init(xe);
+
+	state->ras_wq = alloc_ordered_workqueue("xe-ras-wq", 0);
+	if (!state->ras_wq)
+		return -ENOMEM;
+
+	ret = devm_add_action_or_reset(xe->drm.dev, ras_fini, xe);
+	if (ret)
+		return ret;
 
 	if (!xe->info.has_sysctrl)
 		return 0;
@@ -1527,10 +1549,6 @@ int xe_ras_init(struct xe_device *xe)
 		ras_usp_aer_init(xe);
 
 	xa_init(&state->offlined_pages);
-
-	ret = devm_add_action_or_reset(xe->drm.dev, ras_fini, xe);
-	if (ret)
-		return ret;
 
 	/* Fetch the offline list before queue to avoid duplication */
 	ret = get_offline_list(xe);

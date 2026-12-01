@@ -227,7 +227,7 @@ static void csc_hw_error_handler(struct xe_tile *tile, const enum hardware_error
 					     hec_uncorrected_fw_errors[err_bit], severity_str,
 					     err_bit);
 
-			schedule_work(&tile->hw_error_work);
+			queue_work(xe->ras.state.ras_wq, &tile->hw_error_work);
 		}
 	}
 
@@ -461,7 +461,7 @@ static void hw_error_source_handler(struct xe_tile *tile, const enum hardware_er
 	 */
 	if (xe->info.has_sysctrl) {
 		drm_err_ratelimited(&xe->drm, HW_ERR "Non-fatal %s reported\n", severity_str);
-		schedule_work(&tile->hw_error_work);
+		queue_work(xe->ras.state.ras_wq, &tile->hw_error_work);
 		return;
 	}
 
@@ -533,10 +533,11 @@ unlock:
  */
 void xe_hw_error_irq_handler(struct xe_tile *tile, const u32 master_ctl)
 {
+	struct xe_device *xe = tile_to_xe(tile);
 	enum hardware_error hw_err;
 
 	if (xe_fault_csc_hw_error())
-		schedule_work(&tile->hw_error_work);
+		queue_work(xe->ras.state.ras_wq, &tile->hw_error_work);
 
 	for (hw_err = 0; hw_err < HARDWARE_ERROR_MAX; hw_err++) {
 		if (master_ctl & ERROR_IRQ(hw_err))

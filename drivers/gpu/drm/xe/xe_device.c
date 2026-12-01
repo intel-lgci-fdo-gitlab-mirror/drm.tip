@@ -1452,6 +1452,7 @@ int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 	}
 
 	xe_irq_suspend(xe);
+	xe_ras_suspend(xe);
 
 	if (flr) {
 		unmap_mapping_range(xe->drm.anon_inode->i_mapping, 0, 0, 1);

@@ -33,4 +33,5 @@ u32 xe_ras_drain_info_queue(struct xe_device *xe,
 			    u8 *dest_buf, u32 dest_size);
 bool xe_ras_is_aer_internal_error(struct xe_device *xe);
 void xe_ras_set_aer_internal_error(struct xe_device *xe);
+void xe_ras_suspend(struct xe_device *xe);
 #endif
