@@ -347,7 +347,7 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 		break;
 	case -EIO:
 		xe_err(xe, "[RAS]: Page address 0x%llx belongs to critical BO\n", page_address);
-		return ret;
+		break;
 	case -EEXIST:
 		xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
 		       page_address);
@@ -355,15 +355,24 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 			action = XE_RAS_PAGE_ACTION_REMOVE;
 		else
 			action = XE_RAS_PAGE_ACTION_OFFLINE;
-		break;
+		goto notify;
 	case -ENOMEM:
+		break;
 	default:
 		xe_err(xe, "[RAS]: Failed to offline page address 0x%llx: %d\n", page_address, ret);
-		/* Only allocation failure is propagated, other errors are not actionable */
-		return ret == -ENOMEM ? ret : 0;
+		return 0;
 	}
 
- notify:
+	/*
+	 * Wedge the device with a bus reset for critical BOs and memory unavailability.
+	 * TODO: Trigger SBR using pci_reset_bus
+	 */
+	if (ret) {
+		xe_wedge_declare(xe, DRM_WEDGE_RECOVERY_BUS_RESET);
+		return -ENOTRECOVERABLE;
+	}
+
+notify:
 	if (notify_fw) {
 		ret = send_page_offline_cmd(xe, page_address, action);
 		if (ret)
@@ -395,9 +404,9 @@ static bool ras_counter_is_valid(struct xe_device *xe, struct xe_ras_error_class
  * Fetch and process offline list and queue from firmware via mailbox. @notify_fw controls
  * whether firmware is notified of the offline/remove action.
  */
-static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size_t req_size,
-				  void *resp, size_t resp_size,
-				  struct xe_ras_offline_common *common, bool notify_fw)
+static int process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size_t req_size,
+				 void *resp, size_t resp_size,
+				 struct xe_ras_offline_common *common, bool notify_fw)
 {
 	struct xe_sysctrl_mailbox_command command = {0};
 	struct xe_ras_offline_list_request *list_req;
@@ -422,14 +431,14 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
 		if (ret) {
 			xe_err(xe, "sysctrl: failed to get page offline data %d, cmd=%#x\n", ret,
 			       cmd);
-			return;
+			return ret;
 		}
 
 		if (rlen != resp_size) {
 			xe_err(xe,
 			       "sysctrl: unexpected page offline response length %zu (expected %zu), cmd=%#x\n",
 			       rlen, resp_size, cmd);
-			return;
+			return -EIO;
 		}
 
 		/* Populate the maximum number of pages from offline list */
@@ -438,9 +447,12 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
 				((struct xe_ras_offline_list_response *)resp)->max_entries;
 
 		for (i = 0; i < common->pages_returned && i < XE_RAS_NUM_PAGES; i++) {
-			handle_page_offline(xe, common->page_addresses[i], notify_fw);
+			ret = handle_page_offline(xe, common->page_addresses[i], notify_fw);
+			if (ret == -ENOTRECOVERABLE)
+				return ret;
+
 			/* The pages are already offlined by firmware */
-			if (!notify_fw) {
+			if (!ret && !notify_fw) {
 				index = common->page_addresses[i] >> XE_PTE_SHIFT;
 				ret = xa_err(xa_store(&state->offlined_pages, index,
 						      XE_RAS_PAGE_OFFLINED, GFP_KERNEL));
@@ -460,34 +472,37 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
 		if (count > total_pages) {
 			xe_err(xe, "sysctrl: pages returned %u exceed total pages %u, cmd=%#x\n",
 			       count, total_pages, cmd);
-			return;
+			return -EINVAL;
 		}
 	} while (common->additional_data);
+
+	return 0;
 }
 
 /*
  * Retrieve firmware queued pages from warm-retained SRAM during probe. Handle and soft-offline
  * each page as required.
  */
-static void get_offline_queue(struct xe_device *xe)
+static int get_offline_queue(struct xe_device *xe)
 {
 	struct xe_ras_offline_common response = {0};
 
-	process_offline_pages(xe, XE_SYSCTRL_CMD_GET_OFFLINE_QUEUE, NULL, 0, &response,
-			      sizeof(response), &response, true);
+	return process_offline_pages(xe, XE_SYSCTRL_CMD_GET_OFFLINE_QUEUE, NULL, 0, &response,
+				     sizeof(response), &response, true);
 }
 
 /*
  * Retrieve permanently offlined pages from firmware's non-volatile storage during probe,
  * allowing the driver to soft-offline them before kernel allocations begin.
  */
-static void get_offline_list(struct xe_device *xe)
+static int get_offline_list(struct xe_device *xe)
 {
 	struct xe_ras_offline_list_response response = {0};
 	struct xe_ras_offline_list_request request = {0};
 
-	process_offline_pages(xe, XE_SYSCTRL_CMD_GET_OFFLINE_LIST, &request, sizeof(request),
-			      &response, sizeof(response), &response.common, false);
+	return process_offline_pages(xe, XE_SYSCTRL_CMD_GET_OFFLINE_LIST, &request,
+				     sizeof(request), &response, sizeof(response),
+				     &response.common, false);
 }
 
 static void ras_usp_aer_init(struct xe_device *xe)
@@ -673,14 +688,8 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 			    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
 			    "Double-bit ECC error detected at sw address 0x%llx\n",
 			    info->sw_address);
-		/*
-		 * Wedge the device with a bus reset for errors that require SBR to recover.
-		 * TODO: Trigger SBR using pci_reset_bus
-		 */
-		if (ret) {
-			xe_wedge_declare(xe, DRM_WEDGE_RECOVERY_BUS_RESET);
+		if (ret)
 			return XE_RAS_RECOVERY_ACTION_RESET;
-		}
 		break;
 	default:
 		xe_log_comp(xe, cper_sev, DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
@@ -1520,8 +1529,13 @@ int xe_ras_init(struct xe_device *xe)
 		return ret;
 
 	/* Fetch the offline list before queue to avoid duplication */
-	get_offline_list(xe);
-	get_offline_queue(xe);
+	ret = get_offline_list(xe);
+	if (ret == -ENOTRECOVERABLE)
+		return ret;
+
+	ret = get_offline_queue(xe);
+	if (ret == -ENOTRECOVERABLE)
+		return ret;
 
 	/*
 	 * During probe, process and log any errors detected by firmware while the driver was not
