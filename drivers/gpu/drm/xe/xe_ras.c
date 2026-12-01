@@ -255,7 +255,8 @@ static inline const char *comp_to_str(u8 component)
 }
 
 static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
-				 enum xe_ras_page_action action)
+				 enum xe_ras_page_action action,
+				 bool log_action)
 {
 	struct xe_sysctrl_mailbox_command command = {0};
 	struct xe_ras_page_offline_request request = {0};
@@ -295,7 +296,8 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 	}
 
 	if (action == XE_RAS_PAGE_ACTION_OFFLINE) {
-		xe_info(xe, "[RAS]: Page address 0x%llx offlined\n", page_address);
+		if (log_action)
+			xe_info(xe, "[RAS]: Page address 0x%llx offlined\n", page_address);
 		ret = xa_err(xa_store(&state->offlined_pages,
 				      page_address >> XE_PTE_SHIFT,
 				      XE_RAS_PAGE_OFFLINED, GFP_KERNEL));
@@ -303,16 +305,28 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 			xe_err(xe, "[RAS]: Failed to store offlined page 0x%llx: %d\n",
 			       page_address, ret);
 	} else {
-		xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n", page_address);
+		if (log_action)
+			xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n",
+				page_address);
 	}
 
 	return 0;
 }
 
-static int handle_page_offline(struct xe_device *xe, u64 page_address, bool notify_fw)
+static bool page_is_hard_offlined(struct xe_device *xe, u64 page_address)
+{
+	if (!IS_ALIGNED(page_address, XE_PAGE_SIZE))
+		return false;
+
+	return !!xa_load(&xe->ras.state.offlined_pages, page_address >> XE_PTE_SHIFT);
+}
+
+static int handle_page_offline(struct xe_device *xe, u64 page_address, bool notify_fw,
+			       bool suppress_recurrent_report)
 {
 	struct xe_ras_state *state = &xe->ras.state;
 	enum xe_ras_page_action action;
+	bool recurrent_hard_offlined = false;
 	u64 addr;
 	int ret;
 
@@ -349,12 +363,14 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 		xe_err(xe, "[RAS]: Page address 0x%llx belongs to critical BO\n", page_address);
 		return ret;
 	case -EEXIST:
-		xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
-		       page_address);
-		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
+		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
+			recurrent_hard_offlined = true;
 			action = XE_RAS_PAGE_ACTION_REMOVE;
-		else
+		} else {
+			xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
+			       page_address);
 			action = XE_RAS_PAGE_ACTION_OFFLINE;
+		}
 		break;
 	case -ENOMEM:
 	default:
@@ -365,7 +381,10 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 
  notify:
 	if (notify_fw) {
-		ret = send_page_offline_cmd(xe, page_address, action);
+		bool log_action;
+
+		log_action = !(suppress_recurrent_report && recurrent_hard_offlined);
+		ret = send_page_offline_cmd(xe, page_address, action, log_action);
 		if (ret)
 			return ret;
 	}
@@ -438,7 +457,7 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
 				((struct xe_ras_offline_list_response *)resp)->max_entries;
 
 		for (i = 0; i < common->pages_returned && i < XE_RAS_NUM_PAGES; i++) {
-			handle_page_offline(xe, common->page_addresses[i], notify_fw);
+			handle_page_offline(xe, common->page_addresses[i], notify_fw, false);
 			/* The pages are already offlined by firmware */
 			if (!notify_fw) {
 				index = common->page_addresses[i] >> XE_PTE_SHIFT;
@@ -632,6 +651,7 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 {
 	struct xe_ras_memory_error *info = (void *)arr->details;
 	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
+	bool recurrent_hard_offlined;
 	int ret;
 
 	/*
@@ -668,11 +688,13 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 			break;
 		}
 
-		ret = handle_page_offline(xe, info->sw_address, true);
-		xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
-			    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
-			    "Double-bit ECC error detected at sw address 0x%llx\n",
-			    info->sw_address);
+		recurrent_hard_offlined = page_is_hard_offlined(xe, info->sw_address);
+		ret = handle_page_offline(xe, info->sw_address, true, true);
+		if (ret || !recurrent_hard_offlined)
+			xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
+				    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
+				    "Double-bit ECC error detected at sw address 0x%llx\n",
+				    info->sw_address);
 		/*
 		 * Wedge the device with a bus reset for errors that require SBR to recover.
 		 * TODO: Trigger SBR using pci_reset_bus
@@ -689,6 +711,20 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 	}
 
 	return XE_RAS_RECOVERY_ACTION_RECOVERED;
+}
+
+static bool suppress_recurrent_db_ecc_report(struct xe_device *xe,
+					     struct xe_ras_error_array *arr)
+{
+	struct xe_ras_memory_error *info = (void *)arr->details;
+
+	if (arr->counter.common.component != XE_RAS_COMP_DEVICE_MEMORY)
+		return false;
+
+	if (info->category != XE_RAS_MEMORY_DB_ECC)
+		return false;
+
+	return page_is_hard_offlined(xe, info->sw_address);
 }
 
 void xe_ras_counter_threshold_crossed(struct xe_device *xe,
@@ -865,6 +901,7 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 		for (int i = 0; i < response.num_errors && i < XE_RAS_NUM_ERROR_ARR; i++) {
 			struct xe_ras_error_array *arr = &response.arr[i];
 			enum xe_ras_recovery_action action;
+			bool suppress_report;
 			u8 component, severity;
 
 			component = arr->counter.common.component;
@@ -873,11 +910,14 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 			if (!ras_counter_is_valid(xe, &arr->counter))
 				continue;
 
-			xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
-				sev_to_str(severity));
+			suppress_report = suppress_recurrent_db_ecc_report(xe, arr);
+
+			if (!suppress_report)
+				xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
+					sev_to_str(severity));
 
 			/* Send event once per component */
-			if (!(sent & BIT(component))) {
+			if (!suppress_report && !(sent & BIT(component))) {
 				sent |= BIT(component);
 				ras_send_error_event(xe, severity, component);
 			}
