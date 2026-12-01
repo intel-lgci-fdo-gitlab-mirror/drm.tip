@@ -4278,7 +4278,7 @@ static bool drm_edid_has_cta_extension(const struct drm_edid *drm_edid)
 	/* CEA blocks can also be found embedded in a DisplayID block */
 	displayid_iter_edid_begin(drm_edid, &iter);
 	displayid_iter_for_each(block, &iter) {
-		if (block->tag == DATA_BLOCK_CTA) {
+		if (displayid_is_cta_block(block, &iter)) {
 			found = true;
 			break;
 		}
@@ -5164,7 +5164,7 @@ static const void *__cea_db_iter_displayid_next(struct cea_db_iter *iter)
 	const struct displayid_block *block;
 
 	displayid_iter_for_each(block, &iter->displayid_iter) {
-		if (block->tag != DATA_BLOCK_CTA)
+		if (!displayid_is_cta_block(block, &iter->displayid_iter))
 			continue;
 
 		/*
@@ -6810,7 +6810,7 @@ static void drm_update_mso(struct drm_connector *connector,
 
 	displayid_iter_edid_begin(drm_edid, &iter);
 	displayid_iter_for_each(block, &iter) {
-		if (block->tag == DATA_BLOCK_2_VENDOR_SPECIFIC)
+		if (displayid_is_block(block, &iter, DATA_BLOCK_2_VENDOR_SPECIFIC))
 			drm_parse_vesa_mso_data(connector, block);
 	}
 	displayid_iter_end(&iter);
@@ -6930,8 +6930,7 @@ static void update_displayid_info(struct drm_connector *connector,
 			base_section_header_processed = true;
 		}
 
-		if (displayid_version(&iter) == DISPLAY_ID_STRUCTURE_VER_20 &&
-		    block->tag == DATA_BLOCK_2_DISPLAY_PARAMETERS)
+		if (displayid_is_block(block, &iter, DATA_BLOCK_2_DISPLAY_PARAMETERS))
 			drm_displayid_parse_display_params(connector, block);
 	}
 	displayid_iter_end(&iter);
@@ -7194,11 +7193,11 @@ static int add_displayid_detailed_modes(struct drm_connector *connector,
 
 	displayid_iter_edid_begin(drm_edid, &iter);
 	displayid_iter_for_each(block, &iter) {
-		if (block->tag == DATA_BLOCK_TYPE_1_DETAILED_TIMING ||
-		    block->tag == DATA_BLOCK_2_TYPE_7_DETAILED_TIMING)
+		if (displayid_is_block(block, &iter, DATA_BLOCK_TYPE_1_DETAILED_TIMING) ||
+		    displayid_is_block(block, &iter, DATA_BLOCK_2_TYPE_7_DETAILED_TIMING))
 			num_modes += add_displayid_detailed_1_modes(connector, block);
-		else if (block->tag == DATA_BLOCK_2_TYPE_9_FORMULA_TIMING ||
-			 block->tag == DATA_BLOCK_2_TYPE_10_FORMULA_TIMING)
+		else if (displayid_is_block(block, &iter, DATA_BLOCK_2_TYPE_9_FORMULA_TIMING) ||
+			 displayid_is_block(block, &iter, DATA_BLOCK_2_TYPE_10_FORMULA_TIMING))
 			num_modes += add_displayid_formula_modes(connector, block);
 	}
 	displayid_iter_end(&iter);
@@ -7823,15 +7822,6 @@ static void drm_parse_tiled_block(struct drm_connector *connector,
 	}
 }
 
-static bool displayid_is_tiled_block(const struct displayid_iter *iter,
-				     const struct displayid_block *block)
-{
-	return (displayid_version(iter) < DISPLAY_ID_STRUCTURE_VER_20 &&
-		block->tag == DATA_BLOCK_TILED_DISPLAY) ||
-		(displayid_version(iter) == DISPLAY_ID_STRUCTURE_VER_20 &&
-		 block->tag == DATA_BLOCK_2_TILED_DISPLAY_TOPOLOGY);
-}
-
 static void _drm_update_tile_info(struct drm_connector *connector,
 				  const struct drm_edid *drm_edid)
 {
@@ -7842,7 +7832,8 @@ static void _drm_update_tile_info(struct drm_connector *connector,
 
 	displayid_iter_edid_begin(drm_edid, &iter);
 	displayid_iter_for_each(block, &iter) {
-		if (displayid_is_tiled_block(&iter, block))
+		if (displayid_is_block(block, &iter, DATA_BLOCK_TILED_DISPLAY) ||
+		    displayid_is_block(block, &iter, DATA_BLOCK_2_TILED_DISPLAY_TOPOLOGY))
 			drm_parse_tiled_block(connector, block);
 	}
 	displayid_iter_end(&iter);
