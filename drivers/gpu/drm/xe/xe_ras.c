@@ -479,11 +479,15 @@ static int process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size_
 	return 0;
 }
 
-/*
- * Retrieve firmware queued pages from warm-retained SRAM during probe. Handle and soft-offline
- * each page as required.
+/**
+ * xe_ras_get_offline_queue() - Drain page offline queue
+ * @xe: xe device instance
+ *
+ * Retrieve firmware queued pages from warm-retained SRAM and process each page as required.
+ *
+ * Return: 0 on success, negative error code on failure.
  */
-static int get_offline_queue(struct xe_device *xe)
+int xe_ras_get_offline_queue(struct xe_device *xe)
 {
 	struct xe_ras_offline_common response = {0};
 
@@ -1533,7 +1537,7 @@ int xe_ras_init(struct xe_device *xe)
 	if (ret == -ENOTRECOVERABLE)
 		return ret;
 
-	ret = get_offline_queue(xe);
+	ret = xe_ras_get_offline_queue(xe);
 	if (ret == -ENOTRECOVERABLE)
 		return ret;
 
