@@ -1530,6 +1530,10 @@ int xe_ras_init(struct xe_device *xe)
 	 */
 	xe_ras_process_errors(xe);
 
+	/* Fail probe if the device is already wedged due to errors */
+	if (xe_wedged(xe))
+		return -ENOTRECOVERABLE;
+
 	ret = devm_device_add_group(xe->drm.dev, &gpu_health_group);
 	if (ret)
 		return ret;
