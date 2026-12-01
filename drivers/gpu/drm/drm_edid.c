@@ -6745,8 +6745,8 @@ static void drm_get_monitor_range(struct drm_connector *connector,
 static void drm_parse_vesa_mso_data(struct drm_connector *connector,
 				    const struct displayid_block *block)
 {
-	struct displayid_vesa_vendor_specific_block *vesa =
-		(struct displayid_vesa_vendor_specific_block *)block;
+	const struct displayid_vesa_vendor_specific_block *vesa =
+		container_of_const(block, struct displayid_vesa_vendor_specific_block, base);
 	struct drm_display_info *info = &connector->display_info;
 
 	if (block->num_bytes < 3) {
@@ -7100,7 +7100,8 @@ static struct drm_display_mode *drm_mode_displayid_detailed(struct drm_device *d
 static int add_displayid_detailed_1_modes(struct drm_connector *connector,
 					  const struct displayid_block *block)
 {
-	struct displayid_detailed_timing_block *det = (struct displayid_detailed_timing_block *)block;
+	const struct displayid_detailed_timing_block *det =
+		container_of_const(block, struct displayid_detailed_timing_block, base);
 	int i;
 	int num_timings;
 	struct drm_display_mode *newmode;
@@ -7112,7 +7113,7 @@ static int add_displayid_detailed_1_modes(struct drm_connector *connector,
 
 	num_timings = block->num_bytes / 20;
 	for (i = 0; i < num_timings; i++) {
-		struct displayid_detailed_timings_1 *timings = &det->timings[i];
+		const struct displayid_detailed_timings_1 *timings = &det->timings[i];
 
 		newmode = drm_mode_displayid_detailed(connector->dev, timings, type_7);
 		if (!newmode)
@@ -7156,7 +7157,8 @@ static struct drm_display_mode *drm_mode_displayid_formula(struct drm_device *de
 static int add_displayid_formula_modes(struct drm_connector *connector,
 				       const struct displayid_block *block)
 {
-	const struct displayid_formula_timing_block *formula_block = (struct displayid_formula_timing_block *)block;
+	const struct displayid_formula_timing_block *formula_block =
+		container_of_const(block, struct displayid_formula_timing_block, base);
 	int num_timings;
 	struct drm_display_mode *newmode;
 	int num_modes = 0;
@@ -7762,7 +7764,8 @@ EXPORT_SYMBOL(drm_hdmi_vendor_infoframe_from_display_mode);
 static void drm_parse_tiled_block(struct drm_connector *connector,
 				  const struct displayid_block *block)
 {
-	const struct displayid_tiled_block *tile = (struct displayid_tiled_block *)block;
+	const struct displayid_tiled_block *tile =
+		container_of_const(block, struct displayid_tiled_block, base);
 	u16 w, h;
 	u8 tile_v_loc, tile_h_loc;
 	u8 num_v_tile, num_h_tile;
