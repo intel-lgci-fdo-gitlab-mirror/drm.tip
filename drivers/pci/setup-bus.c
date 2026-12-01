@@ -2394,10 +2394,6 @@ int pci_do_resource_release_and_resize(struct pci_dev *pdev, int resno, int size
 	if (old < 0)
 		return old;
 
-	ret = pci_rebar_set_size(pdev, resno, size);
-	if (ret)
-		return ret;
-
 	down_read(&pci_bus_sem);
 
 	pci_dev_for_each_resource(pdev, r, i) {
@@ -2415,6 +2411,10 @@ int pci_do_resource_release_and_resize(struct pci_dev *pdev, int resno, int size
 			goto restore;
 		pci_release_resource(pdev, i);
 	}
+
+	ret = pci_rebar_set_size(pdev, resno, size);
+	if (ret)
+		goto restore;
 
 	pci_resize_resource_set_size(pdev, resno, size);
 
