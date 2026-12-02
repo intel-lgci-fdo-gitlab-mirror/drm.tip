@@ -947,33 +947,6 @@ u32 xe_configfs_get_migrate_ulls_period_ms(struct pci_dev *pdev)
 	return ret;
 }
 
-static ssize_t migrate_ulls_period_ms_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = to_xe_config_device(item);
-
-	return sprintf(page, "%u\n", dev->migrate_ulls_period_ms);
-}
-
-static ssize_t migrate_ulls_period_ms_store(struct config_item *item,
-					    const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = to_xe_config_group_device(item);
-	u32 val;
-	int ret;
-
-	ret = kstrtou32(page, 0, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (is_bound(dev))
-		return -EBUSY;
-
-	dev->config.migrate_ulls_period_ms = val;
-
-	return len;
-}
-
 /**
  * xe_configfs_get_survivability_mode - get configfs survivability mode attribute
  * @pdev: pci device
@@ -993,35 +966,6 @@ u8 xe_configfs_get_survivability_mode(struct pci_dev *pdev)
 	config_group_put(&dev->group);
 
 	return mode;
-}
-
-static ssize_t survivability_mode_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = to_xe_config_device(item);
-
-	return sprintf(page, "%u\n", dev->survivability_mode);
-}
-
-static ssize_t survivability_mode_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = to_xe_config_group_device(item);
-	u8 survivability_mode;
-	int ret;
-
-	ret = kstrtou8(page, 0, &survivability_mode);
-	if (ret)
-		return ret;
-
-	if (survivability_mode & ~XE_CONFIGFS_SURVIVABILITY_MASK)
-		return -EINVAL;
-
-	guard(mutex)(&dev->lock);
-	if (is_bound(dev))
-		return -EBUSY;
-
-	dev->config.survivability_mode = survivability_mode;
-
-	return len;
 }
 
 /**
@@ -1046,33 +990,6 @@ bool xe_configfs_get_enable_multi_queue(struct pci_dev *pdev)
 	return ret;
 }
 
-static ssize_t enable_multi_queue_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = to_xe_config_device(item);
-
-	return sprintf(page, "%d\n", dev->enable_multi_queue);
-}
-
-static ssize_t enable_multi_queue_store(struct config_item *item, const char *page,
-					size_t len)
-{
-	struct xe_config_group_device *dev = to_xe_config_group_device(item);
-	bool val;
-	int ret;
-
-	ret = kstrtobool(page, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (is_bound(dev))
-		return -EBUSY;
-
-	dev->config.enable_multi_queue = val;
-
-	return len;
-}
-
 /**
  * xe_configfs_get_psmi_enabled - get configfs enable_psmi setting
  * @pdev: pci device
@@ -1092,32 +1009,6 @@ bool xe_configfs_get_psmi_enabled(struct pci_dev *pdev)
 	config_group_put(&dev->group);
 
 	return ret;
-}
-
-static ssize_t enable_psmi_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = to_xe_config_device(item);
-
-	return sprintf(page, "%d\n", dev->enable_psmi);
-}
-
-static ssize_t enable_psmi_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = to_xe_config_group_device(item);
-	bool val;
-	int ret;
-
-	ret = kstrtobool(page, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (is_bound(dev))
-		return -EBUSY;
-
-	dev->config.enable_psmi = val;
-
-	return len;
 }
 
 /**
@@ -1141,33 +1032,6 @@ bool xe_configfs_get_enable_vram_page_offline(struct pci_dev *pdev)
 	return ret;
 }
 
-static ssize_t enable_vram_page_offline_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = to_xe_config_device(item);
-
-	return sprintf(page, "%s\n", str_yes_no(dev->enable_vram_page_offline));
-}
-
-static ssize_t enable_vram_page_offline_store(struct config_item *item,
-					      const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = to_xe_config_group_device(item);
-	bool val;
-	int ret;
-
-	ret = kstrtobool(page, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (is_bound(dev))
-		return -EBUSY;
-
-	dev->config.enable_vram_page_offline = val;
-
-	return len;
-}
-
 bool xe_configfs_get_force_ocode_load(struct pci_dev *pdev)
 {
 	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
@@ -1186,42 +1050,67 @@ bool xe_configfs_get_force_ocode_load(struct pci_dev *pdev)
 	return force_load;
 }
 
-static ssize_t force_ocode_load_show(struct config_item *item, char *page)
+static bool check_survivability_mode(u8 val)
 {
-	struct xe_config_device *dev = to_xe_config_device(item);
-
-	return sprintf(page, "%d\n", dev->force_ocode_load);
+	return !(val & ~XE_CONFIGFS_SURVIVABILITY_MASK);
 }
 
-static ssize_t force_ocode_load_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = to_xe_config_group_device(item);
-	bool force_load;
-	int ret;
+#define _GET_VAL_u8(page, val)   kstrtou8(page, 0, &(val))
+#define _GET_VAL_u32(page, val)  kstrtou32(page, 0, &(val))
+#define _GET_VAL_bool(page, val) kstrtobool(page, &(val))
+#define _FORMAT_u8 "%u\n"
+#define _FORMAT_u32 "%u\n"
+#define _FORMAT_bool "%d\n"
 
-	ret = kstrtobool(page, &force_load);
-	if (ret)
-		return ret;
+#define _XE_SIMPLE_CONFIGFS_ATTR(name, type, validate)				\
+	static ssize_t name##_show(struct config_item *item, char *page)	\
+	{									\
+		struct xe_config_device *dev = to_xe_config_device(item);	\
+										\
+		return sprintf(page, _FORMAT_##type, dev->name);		\
+	}									\
+										\
+	static ssize_t name##_store(struct config_item *item,			\
+				    const char *page, size_t len)		\
+	{									\
+		struct xe_config_group_device *dev = to_xe_config_group_device(item); \
+		type val;							\
+		int ret;							\
+										\
+		ret = _GET_VAL_##type(page, val);				\
+		if (ret)							\
+			return ret;						\
+										\
+		if (!(validate))						\
+			return -EINVAL;						\
+										\
+		guard(mutex)(&dev->lock);					\
+		if (is_bound(dev))						\
+			return -EBUSY;						\
+										\
+		dev->config.name = val;						\
+										\
+		return len;							\
+	}									\
+										\
+	CONFIGFS_ATTR(, name)
 
-	guard(mutex)(&dev->lock);
-	if (is_bound(dev))
-		return -EBUSY;
-
-	dev->config.force_ocode_load = force_load;
-
-	return len;
-}
+#define XE_SIMPLE_CONFIGFS_ATTR(name, type) \
+	_XE_SIMPLE_CONFIGFS_ATTR(name, type, true)
+#define XE_SIMPLE_CONFIGFS_ATTR_WITH_VALIDATION(name, type, val_func) \
+	_XE_SIMPLE_CONFIGFS_ATTR(name, type, val_func(val))
 
 CONFIGFS_ATTR(, ctx_restore_mid_bb);
 CONFIGFS_ATTR(, ctx_restore_post_bb);
 CONFIGFS_ATTR(, engines_allowed);
 CONFIGFS_ATTR(, gt_types_allowed);
-CONFIGFS_ATTR(, migrate_ulls_period_ms);
-CONFIGFS_ATTR(, survivability_mode);
-CONFIGFS_ATTR(, enable_multi_queue);
-CONFIGFS_ATTR(, enable_psmi);
-CONFIGFS_ATTR(, enable_vram_page_offline);
-CONFIGFS_ATTR(, force_ocode_load);
+XE_SIMPLE_CONFIGFS_ATTR(migrate_ulls_period_ms, u32);
+XE_SIMPLE_CONFIGFS_ATTR_WITH_VALIDATION(survivability_mode, u8,
+					check_survivability_mode);
+XE_SIMPLE_CONFIGFS_ATTR(enable_multi_queue, bool);
+XE_SIMPLE_CONFIGFS_ATTR(enable_psmi, bool);
+XE_SIMPLE_CONFIGFS_ATTR(enable_vram_page_offline, bool);
+XE_SIMPLE_CONFIGFS_ATTR(force_ocode_load, bool);
 
 static struct configfs_attribute *xe_config_device_attrs[] = {
 	&attr_ctx_restore_mid_bb,
