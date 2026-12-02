@@ -25,7 +25,6 @@
 #include "xe_irq.h"
 #include "xe_late_bind_fw.h"
 #include "xe_pcode.h"
-#include "xe_pmu.h"
 #include "xe_printk.h"
 #include "xe_pxp.h"
 #include "xe_sriov_vf_ccs.h"
@@ -196,12 +195,10 @@ int xe_pm_suspend(struct xe_device *xe, bool hibernate)
 	trace_xe_pm_suspend(xe, __builtin_return_address(0));
 
 	err = xe_device_suspend(xe, hibernate, false);
-	if (err) {
+	if (err)
 		drm_dbg(&xe->drm, "Device suspend failed %d\n", err);
-	} else {
-		xe_pmu_suspend(&xe->pmu);
+	else
 		drm_dbg(&xe->drm, "Device suspended\n");
-	}
 
 	xe_pm_block_end_signalling();
 	return err;
@@ -222,12 +219,10 @@ int xe_pm_resume(struct xe_device *xe)
 	trace_xe_pm_resume(xe, __builtin_return_address(0));
 
 	err = xe_device_resume(xe, false);
-	if (err) {
+	if (err)
 		drm_dbg(&xe->drm, "Device resume failed %d\n", err);
-	} else {
-		xe_pmu_resume(&xe->pmu);
+	else
 		drm_dbg(&xe->drm, "Device resumed\n");
-	}
 
 	xe_pm_block_end_signalling();
 	return err;

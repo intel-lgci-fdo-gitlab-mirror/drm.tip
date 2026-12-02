@@ -14,6 +14,7 @@
 #include "xe_guc.h"
 #include "xe_guc_engine_activity.h"
 #include "xe_guc_ct.h"
+#include "xe_guc_pc.h"
 #include "xe_hw_engine.h"
 #include "xe_map.h"
 #include "xe_mmio.h"
@@ -170,18 +171,36 @@ static u64 cpu_ns_to_guc_tsc_tick(ktime_t ns, u32 freq)
 #define read_metadata_record(xe_, map_, field_) \
 	xe_map_rd_field(xe_, map_, 0, struct guc_engine_activity_metadata, field_)
 
+/*
+ * The PMU reads the engine activity without forcewake, and the GPM timestamp
+ * can only be read while the GT is awake. The GT is normally awake while an
+ * engine is running, but the engine can go idle and let the GT enter C6 at any
+ * time. Only trust the timestamp if the GT was in C0 before and after reading
+ * it.
+ */
+static bool read_gpm_timestamp(struct xe_guc *guc, u32 *gpm_ts)
+{
+	struct xe_gt *gt = guc_to_gt(guc);
+
+	if (xe_guc_pc_c_status(&guc->pc) != GT_IDLE_C0)
+		return false;
+
+	*gpm_ts = lower_32_bits(xe_mmio_read64_2x32(&gt->mmio, MISC_STATUS_0) >>
+				guc->engine_activity.gpm_timestamp_shift);
+
+	return xe_guc_pc_c_status(&guc->pc) == GT_IDLE_C0;
+}
+
 static u64 get_engine_active_ticks(struct xe_guc *guc, struct xe_hw_engine *hwe,
 				   unsigned int index)
 {
 	struct engine_activity *ea = hw_engine_to_engine_activity(hwe, index);
 	struct guc_engine_activity *cached_activity = &ea->activity;
 	struct guc_engine_activity_metadata *cached_metadata = &ea->metadata;
-	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
 	struct iosys_map activity_map, metadata_map;
 	struct xe_device *xe =  guc_to_xe(guc);
-	struct xe_gt *gt = guc_to_gt(guc);
-	u32 last_update_tick, global_change_num;
-	u64 active_ticks, gpm_ts;
+	u32 last_update_tick, global_change_num, gpm_ts;
+	u64 active_ticks;
 	u16 change_num;
 
 	activity_map = engine_activity_map(guc, hwe, index);
@@ -216,11 +235,8 @@ static u64 get_engine_active_ticks(struct xe_guc *guc, struct xe_hw_engine *hwe,
 	cached_activity->active_ticks = active_ticks;
 
 update:
-	if (ea->running) {
-		gpm_ts = xe_mmio_read64_2x32(&gt->mmio, MISC_STATUS_0) >>
-			 engine_activity->gpm_timestamp_shift;
-		ea->active = lower_32_bits(gpm_ts) - cached_activity->last_update_tick;
-	}
+	if (ea->running && read_gpm_timestamp(guc, &gpm_ts))
+		ea->active = gpm_ts - cached_activity->last_update_tick;
 
 	trace_xe_guc_engine_activity(xe, ea, hwe->name, hwe->instance);
 

@@ -516,6 +516,28 @@ u32 xe_guc_pc_get_cur_freq_fw(struct xe_guc_pc *pc)
 }
 
 /**
+ * xe_guc_pc_get_cur_freq_if_awake - Get requested frequency without waking the GT
+ * @pc: The GuC PC
+ *
+ * For callers that can't take forcewake. The request register can only be
+ * read while the GT is awake, so only trust it if the GT was in C0 before and
+ * after the read.
+ *
+ * Returns: the requested frequency, or 0 if the GT is not in C0.
+ */
+u32 xe_guc_pc_get_cur_freq_if_awake(struct xe_guc_pc *pc)
+{
+	u32 freq;
+
+	if (xe_guc_pc_c_status(pc) != GT_IDLE_C0)
+		return 0;
+
+	freq = get_cur_freq(pc_to_gt(pc));
+
+	return xe_guc_pc_c_status(pc) == GT_IDLE_C0 ? freq : 0;
+}
+
+/**
  * xe_guc_pc_get_cur_freq - Get Current requested frequency
  * @pc: The GuC PC
  * @freq: A pointer to a u32 where the freq value will be returned

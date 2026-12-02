@@ -21,6 +21,7 @@ int xe_guc_pc_action_unset_param(struct xe_guc_pc *pc, u8 id);
 u32 xe_guc_pc_get_act_freq(struct xe_guc_pc *pc);
 int xe_guc_pc_get_cur_freq(struct xe_guc_pc *pc, u32 *freq);
 u32 xe_guc_pc_get_cur_freq_fw(struct xe_guc_pc *pc);
+u32 xe_guc_pc_get_cur_freq_if_awake(struct xe_guc_pc *pc);
 u32 xe_guc_pc_get_rp0_freq(struct xe_guc_pc *pc);
 u32 xe_guc_pc_get_rpa_freq(struct xe_guc_pc *pc);
 u32 xe_guc_pc_get_rpe_freq(struct xe_guc_pc *pc);

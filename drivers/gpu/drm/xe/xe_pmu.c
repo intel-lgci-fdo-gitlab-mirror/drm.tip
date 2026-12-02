@@ -7,7 +7,6 @@
 #include <linux/device.h>
 
 #include "xe_device.h"
-#include "xe_force_wake.h"
 #include "xe_gt_idle.h"
 #include "xe_guc_engine_activity.h"
 #include "xe_guc_pc.h"
@@ -40,6 +39,9 @@
  * set as populated by DRM_XE_DEVICE_QUERY_ENGINES and function if SRIOV is enabled.
  *
  * For gt specific events (gt-*) gt parameter must be passed. All other parameters will be 0.
+ *
+ * Open events don't keep the GT awake. The frequency events (gt-actual-frequency and
+ * gt-requested-frequency) read as 0 while the GT is in C6.
  *
  * The standard perf tool can be used to grep for a certain event as well.
  * Example:
@@ -114,73 +116,12 @@ static struct xe_hw_engine *event_to_hwe(struct perf_event *event)
 	return hwe;
 }
 
-static bool is_engine_event(u64 config)
-{
-	unsigned int event_id = config_to_event_id(config);
-
-	return (event_id == XE_PMU_EVENT_ENGINE_TOTAL_TICKS ||
-		event_id == XE_PMU_EVENT_ENGINE_ACTIVE_TICKS);
-}
-
 static bool is_gt_frequency_event(struct perf_event *event)
 {
 	u32 id = config_to_event_id(event->attr.config);
 
 	return id == XE_PMU_EVENT_GT_ACTUAL_FREQUENCY ||
 	       id == XE_PMU_EVENT_GT_REQUESTED_FREQUENCY;
-}
-
-static bool event_needs_forcewake(struct perf_event *event)
-{
-	return is_engine_event(event->attr.config) || is_gt_frequency_event(event);
-}
-
-/*
- * Forcewake can't be taken in the read callback, which runs under a raw
- * spinlock, so it is held for as long as an event that needs it exists. All
- * such events on a GT share one reference, which xe_pmu_suspend() drops and
- * xe_pmu_resume() takes again.
- */
-static bool event_gt_forcewake_get(struct perf_event *event)
-{
-	struct xe_device *xe = container_of(event->pmu, typeof(*xe), pmu.base);
-	struct xe_gt *gt = event_to_gt(event);
-	struct xe_pmu *pmu = &xe->pmu;
-	u8 id = gt->info.id;
-
-	if (!event_needs_forcewake(event))
-		return true;
-
-	guard(mutex)(&pmu->fw_lock);
-
-	if (!pmu->fw_ref[id]) {
-		pmu->fw_ref[id] = xe_force_wake_get(gt_to_fw(gt), XE_FW_GT);
-		if (!pmu->fw_ref[id])
-			return false;
-	}
-
-	pmu->fw_count[id]++;
-
-	return true;
-}
-
-static void event_gt_forcewake_put(struct perf_event *event)
-{
-	struct xe_device *xe = container_of(event->pmu, typeof(*xe), pmu.base);
-	struct xe_gt *gt = event_to_gt(event);
-	struct xe_pmu *pmu = &xe->pmu;
-	u8 id = gt->info.id;
-
-	if (!event_needs_forcewake(event))
-		return;
-
-	guard(mutex)(&pmu->fw_lock);
-
-	if (--pmu->fw_count[id])
-		return;
-
-	xe_force_wake_put(gt_to_fw(gt), pmu->fw_ref[id]);
-	pmu->fw_ref[id] = 0;
 }
 
 static bool event_supported(struct xe_pmu *pmu, unsigned int gt_id,
@@ -241,8 +182,6 @@ static void xe_pmu_event_destroy(struct perf_event *event)
 {
 	struct xe_device *xe = container_of(event->pmu, typeof(*xe), pmu.base);
 
-	event_gt_forcewake_put(event);
-
 	drm_WARN_ON(&xe->drm, event->parent);
 	xe_pm_runtime_put(xe);
 	drm_dev_put(&xe->drm);
@@ -281,11 +220,6 @@ static int xe_pmu_event_init(struct perf_event *event)
 	if (!event->parent) {
 		drm_dev_get(&xe->drm);
 		xe_pm_runtime_get(xe);
-		if (!event_gt_forcewake_get(event)) {
-			xe_pm_runtime_put(xe);
-			drm_dev_put(&xe->drm);
-			return -EINVAL;
-		}
 		event->destroy = xe_pmu_event_destroy;
 	}
 
@@ -326,7 +260,7 @@ static u64 __xe_pmu_event_read(struct perf_event *event)
 	case XE_PMU_EVENT_GT_ACTUAL_FREQUENCY:
 		return xe_guc_pc_get_act_freq(&gt->uc.guc.pc);
 	case XE_PMU_EVENT_GT_REQUESTED_FREQUENCY:
-		return xe_guc_pc_get_cur_freq_fw(&gt->uc.guc.pc);
+		return xe_guc_pc_get_cur_freq_if_awake(&gt->uc.guc.pc);
 	}
 
 	return 0;
@@ -540,52 +474,6 @@ static void set_supported_events(struct xe_pmu *pmu)
 }
 
 /**
- * xe_pmu_suspend() - Drop the forcewake held for PMU events
- * @pmu: the PMU object
- *
- * Called on system suspend, so that events left open by userspace do not keep
- * the GTs awake while the system sleeps.
- */
-void xe_pmu_suspend(struct xe_pmu *pmu)
-{
-	struct xe_device *xe = container_of(pmu, typeof(*xe), pmu);
-	struct xe_gt *gt;
-	u8 id;
-
-	if (!pmu->registered)
-		return;
-
-	guard(mutex)(&pmu->fw_lock);
-
-	for_each_gt(gt, xe, id) {
-		xe_force_wake_put(gt_to_fw(gt), pmu->fw_ref[id]);
-		pmu->fw_ref[id] = 0;
-	}
-}
-
-/**
- * xe_pmu_resume() - Take the forcewake needed by PMU events again
- * @pmu: the PMU object
- *
- * Called on system resume, once the GTs are back up.
- */
-void xe_pmu_resume(struct xe_pmu *pmu)
-{
-	struct xe_device *xe = container_of(pmu, typeof(*xe), pmu);
-	struct xe_gt *gt;
-	u8 id;
-
-	if (!pmu->registered)
-		return;
-
-	guard(mutex)(&pmu->fw_lock);
-
-	for_each_gt(gt, xe, id)
-		if (pmu->fw_count[id])
-			pmu->fw_ref[id] = xe_force_wake_get(gt_to_fw(gt), XE_FW_GT);
-}
-
-/**
  * xe_pmu_unregister() - Remove/cleanup PMU registration
  * @arg: Ptr to pmu
  */
@@ -620,12 +508,10 @@ int xe_pmu_register(struct xe_pmu *pmu)
 	int ret = -ENOMEM;
 	char *name;
 
-	BUILD_BUG_ON(XE_MAX_TILES_PER_DEVICE * XE_MAX_GT_PER_TILE != XE_PMU_MAX_GT);
+	BUILD_BUG_ON(XE_MAX_GT_PER_TILE != XE_PMU_MAX_GT);
 
 	if (IS_SRIOV_VF(xe))
 		return 0;
-
-	mutex_init(&pmu->fw_lock);
 
 	name = kasprintf(GFP_KERNEL, "xe_%s",
 			 dev_name(xe->drm.dev));
