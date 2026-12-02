@@ -671,14 +671,25 @@ static void intel_dsi_vbt_exec(struct intel_dsi *intel_dsi,
 		}
 
 		ret = mipi_elem_exec(intel_dsi, data);
+		if (ret < 0) {
+			if (!operation_size) {
+				/* No size, can't continue without parse result. */
+				drm_err(display->drm, "MIPI operation %u failed with %pe\n",
+					operation_byte, ERR_PTR(ret));
+				return;
+			}
 
-		/* Consistency check if we have size. */
-		if (operation_size && ret != operation_size) {
-			drm_err(display->drm, "Inconsistent operation size\n");
-			return;
+			drm_dbg_kms(display->drm, "MIPI operation %u failed with %pe\n",
+				    operation_byte, ERR_PTR(ret));
+		} else if (operation_size && ret != operation_size) {
+			/* Consistency check if we have size. */
+			drm_dbg_kms(display->drm, "Inconsistent operation size (expected %d, parsed %d\n)",
+				    operation_size, ret);
+		} else {
+			operation_size = ret;
 		}
 
-		data += ret;
+		data += operation_size;
 	}
 }
 
