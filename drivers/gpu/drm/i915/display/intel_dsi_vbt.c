@@ -196,7 +196,12 @@ out:
 static int mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
-	u32 delay = *((const u32 *) data);
+	u32 delay;
+
+	if (size && size < 4)
+		return -EINVAL;
+
+	delay = *((const u32 *)data);
 
 	drm_dbg_kms(display->drm, "%d usecs\n", delay);
 
