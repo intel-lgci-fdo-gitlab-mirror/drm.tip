@@ -502,11 +502,21 @@ static int mipi_exec_i2c(struct intel_dsi *intel_dsi, const u8 *data, int size)
 	struct i2c_adapter *adapter;
 	struct i2c_msg msg;
 	int ret;
-	u8 vbt_i2c_bus_num = *(data + 2);
-	u16 target_addr = *(u16 *)(data + 3);
-	u8 reg_offset = *(data + 5);
-	u8 payload_size = *(data + 6);
+	u8 vbt_i2c_bus_num, reg_offset;
+	int payload_size;
+	u16 target_addr;
 	u8 *payload_data;
+
+	if (size && size < 7)
+		return -EINVAL;
+
+	vbt_i2c_bus_num = data[2];
+	target_addr = *(u16 *)(&data[3]);
+	reg_offset = data[5];
+	payload_size = data[6];
+
+	if (size && size < payload_size + 7)
+		return -EINVAL;
 
 	drm_dbg_kms(display->drm, "bus %d target-addr 0x%02x reg 0x%02x data %*ph\n",
 		    vbt_i2c_bus_num, target_addr, reg_offset, payload_size, data + 7);
