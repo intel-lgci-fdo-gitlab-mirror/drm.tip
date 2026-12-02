@@ -409,12 +409,13 @@ static int mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data, int size)
 	struct intel_connector *connector = intel_dsi->attached_connector;
 	u8 gpio_source = 0, gpio_index = 0, gpio_number;
 	bool value;
-	int payload_size;
+	int payload_size = connector->panel.vbt.dsi.seq_version >= 3 ? 3 : 2;
 	bool native = DISPLAY_VER(display) >= 11;
 
-	if (connector->panel.vbt.dsi.seq_version >= 3) {
-		payload_size = 3;
+	if (size && size < payload_size)
+		return -EINVAL;
 
+	if (connector->panel.vbt.dsi.seq_version >= 3) {
 		gpio_index = data[0];
 		gpio_number = data[1];
 		value = data[2] & BIT(0);
@@ -422,8 +423,6 @@ static int mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data, int size)
 		if (connector->panel.vbt.dsi.seq_version >= 4 && data[2] & BIT(1))
 			native = false;
 	} else {
-		payload_size = 2;
-
 		gpio_number = data[0];
 		value = data[1] & BIT(0);
 
