@@ -399,11 +399,11 @@ static const u8 *mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
 	struct intel_connector *connector = intel_dsi->attached_connector;
 	u8 gpio_source = 0, gpio_index = 0, gpio_number;
 	bool value;
-	int size;
+	int payload_size;
 	bool native = DISPLAY_VER(display) >= 11;
 
 	if (connector->panel.vbt.dsi.seq_version >= 3) {
-		size = 3;
+		payload_size = 3;
 
 		gpio_index = data[0];
 		gpio_number = data[1];
@@ -412,7 +412,7 @@ static const u8 *mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
 		if (connector->panel.vbt.dsi.seq_version >= 4 && data[2] & BIT(1))
 			native = false;
 	} else {
-		size = 2;
+		payload_size = 2;
 
 		gpio_number = data[0];
 		value = data[1] & BIT(0);
@@ -433,7 +433,7 @@ static const u8 *mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
 	else if (display->platform.cherryview)
 		chv_gpio_set_value(connector, gpio_source, gpio_number, value);
 
-	return data + size;
+	return data + payload_size;
 }
 
 #ifdef CONFIG_ACPI
