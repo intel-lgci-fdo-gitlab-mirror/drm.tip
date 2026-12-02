@@ -109,10 +109,17 @@ static int mipi_exec_send_packet(struct intel_dsi *intel_dsi, const u8 *data, in
 	ssize_t ret;
 	bool hs_mode;
 
+	if (size && size < 4)
+		return -EINVAL;
+
 	flags = data[0];
 	type = data[1];
 
 	payload_size = *((u16 *)&data[2]);
+
+	if (size && size < payload_size + 4)
+		return -EINVAL;
+
 	payload_data = data + 4;
 
 	seq_port = (flags >> MIPI_PORT_SHIFT) & 3;
