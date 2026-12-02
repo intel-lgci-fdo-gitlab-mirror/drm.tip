@@ -926,6 +926,32 @@ static ssize_t gt_types_allowed_store(struct config_item *item, const char *page
 	return len;
 }
 
+#define _XE_SIMPLE_CONFIGFS_LOOKUP_NODEV_DEFAULT(name) {			\
+	if (!dev)								\
+		return device_defaults.name;					\
+}
+
+#define _XE_SIMPLE_CONFIGFS_LOOKUP_NODEV_DEBUG(name) {				\
+	if (!dev || !IS_ENABLED(CONFIG_DRM_XE_DEBUG)) {				\
+		if (dev)							\
+			config_group_put(&dev->group);				\
+		return device_defaults.name;					\
+	}									\
+}
+
+#define XE_SIMPLE_CONFIGFS_LOOKUP(name, buildtype) {				\
+	struct xe_config_group_device *dev = find_xe_config_group_device(pdev); \
+	typeof(dev->config.name) ret;						\
+										\
+	_XE_SIMPLE_CONFIGFS_LOOKUP_NODEV_##buildtype(name);			\
+										\
+	scoped_guard(mutex, &dev->lock)						\
+		ret = dev->config.name;						\
+	config_group_put(&dev->group);						\
+										\
+	return ret;								\
+}
+
 /**
  * xe_configfs_get_migrate_ulls_period_ms - get configfs migrate_ulls_period_ms setting
  * @pdev: pci device
@@ -934,17 +960,7 @@ static ssize_t gt_types_allowed_store(struct config_item *item, const char *page
  */
 u32 xe_configfs_get_migrate_ulls_period_ms(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
-	u32 ret;
-
-	if (!dev)
-		return device_defaults.migrate_ulls_period_ms;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.migrate_ulls_period_ms;
-	config_group_put(&dev->group);
-
-	return ret;
+	XE_SIMPLE_CONFIGFS_LOOKUP(migrate_ulls_period_ms, DEFAULT);
 }
 
 /**
@@ -955,17 +971,7 @@ u32 xe_configfs_get_migrate_ulls_period_ms(struct pci_dev *pdev)
  */
 u8 xe_configfs_get_survivability_mode(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
-	u8 mode;
-
-	if (!dev)
-		return device_defaults.survivability_mode;
-
-	scoped_guard(mutex, &dev->lock)
-		mode = dev->config.survivability_mode;
-	config_group_put(&dev->group);
-
-	return mode;
+	XE_SIMPLE_CONFIGFS_LOOKUP(survivability_mode, DEFAULT);
 }
 
 /**
@@ -977,17 +983,7 @@ u8 xe_configfs_get_survivability_mode(struct pci_dev *pdev)
  */
 bool xe_configfs_get_enable_multi_queue(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
-	bool ret;
-
-	if (!dev)
-		return true;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.enable_multi_queue;
-	config_group_put(&dev->group);
-
-	return ret;
+	XE_SIMPLE_CONFIGFS_LOOKUP(enable_multi_queue, DEFAULT);
 }
 
 /**
@@ -998,17 +994,7 @@ bool xe_configfs_get_enable_multi_queue(struct pci_dev *pdev)
  */
 bool xe_configfs_get_psmi_enabled(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
-	bool ret;
-
-	if (!dev)
-		return false;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.enable_psmi;
-	config_group_put(&dev->group);
-
-	return ret;
+	XE_SIMPLE_CONFIGFS_LOOKUP(enable_psmi, DEFAULT);
 }
 
 /**
@@ -1019,35 +1005,12 @@ bool xe_configfs_get_psmi_enabled(struct pci_dev *pdev)
  */
 bool xe_configfs_get_enable_vram_page_offline(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
-	bool ret;
-
-	if (!dev)
-		return device_defaults.enable_vram_page_offline;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.enable_vram_page_offline;
-	config_group_put(&dev->group);
-
-	return ret;
+	XE_SIMPLE_CONFIGFS_LOOKUP(enable_vram_page_offline, DEFAULT);
 }
 
 bool xe_configfs_get_force_ocode_load(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
-	bool force_load;
-
-	if (!dev || !IS_ENABLED(CONFIG_DRM_XE_DEBUG)) {
-		if (dev)
-			config_group_put(&dev->group);
-		return false;
-	}
-
-	scoped_guard(mutex, &dev->lock)
-		force_load = dev->config.force_ocode_load;
-	config_group_put(&dev->group);
-
-	return force_load;
+	XE_SIMPLE_CONFIGFS_LOOKUP(force_ocode_load, DEBUG);
 }
 
 static bool check_survivability_mode(u8 val)
