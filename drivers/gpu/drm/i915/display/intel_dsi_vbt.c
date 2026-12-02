@@ -103,17 +103,18 @@ static const u8 *mipi_exec_send_packet(struct intel_dsi *intel_dsi,
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct mipi_dsi_device *dsi_device;
+	const u8 *payload_data;
+	int payload_size;
 	u8 type, flags, seq_port;
-	u16 len;
 	enum port port;
 	ssize_t ret;
 	bool hs_mode;
 
-	flags = *data++;
-	type = *data++;
+	flags = data[0];
+	type = data[1];
 
-	len = *((u16 *) data);
-	data += 2;
+	payload_size = *((u16 *)&data[2]);
+	payload_data = data + 4;
 
 	seq_port = (flags >> MIPI_PORT_SHIFT) & 3;
 
@@ -139,17 +140,17 @@ static const u8 *mipi_exec_send_packet(struct intel_dsi *intel_dsi,
 
 	drm_dbg_kms(display->drm, "DSI packet: Port %c (seq %u), Flags 0x%02x, VC %u, %s, Type 0x%02x, Length %u, Data %*ph\n",
 		    port_name(port), seq_port, flags, dsi_device->channel,
-		    hs_mode ? "HS" : "LP", type, len, (int)len, data);
+		    hs_mode ? "HS" : "LP", type, payload_size, payload_size, payload_data);
 
 	switch (type) {
 	case MIPI_DSI_GENERIC_SHORT_WRITE_0_PARAM:
 		ret = mipi_dsi_generic_write(dsi_device, NULL, 0);
 		break;
 	case MIPI_DSI_GENERIC_SHORT_WRITE_1_PARAM:
-		ret = mipi_dsi_generic_write(dsi_device, data, 1);
+		ret = mipi_dsi_generic_write(dsi_device, payload_data, 1);
 		break;
 	case MIPI_DSI_GENERIC_SHORT_WRITE_2_PARAM:
-		ret = mipi_dsi_generic_write(dsi_device, data, 2);
+		ret = mipi_dsi_generic_write(dsi_device, payload_data, 2);
 		break;
 	case MIPI_DSI_GENERIC_READ_REQUEST_0_PARAM:
 	case MIPI_DSI_GENERIC_READ_REQUEST_1_PARAM:
@@ -157,19 +158,19 @@ static const u8 *mipi_exec_send_packet(struct intel_dsi *intel_dsi,
 		ret = -EOPNOTSUPP;
 		break;
 	case MIPI_DSI_GENERIC_LONG_WRITE:
-		ret = mipi_dsi_generic_write(dsi_device, data, len);
+		ret = mipi_dsi_generic_write(dsi_device, payload_data, payload_size);
 		break;
 	case MIPI_DSI_DCS_SHORT_WRITE:
-		ret = mipi_dsi_dcs_write_buffer(dsi_device, data, 1);
+		ret = mipi_dsi_dcs_write_buffer(dsi_device, payload_data, 1);
 		break;
 	case MIPI_DSI_DCS_SHORT_WRITE_PARAM:
-		ret = mipi_dsi_dcs_write_buffer(dsi_device, data, 2);
+		ret = mipi_dsi_dcs_write_buffer(dsi_device, payload_data, 2);
 		break;
 	case MIPI_DSI_DCS_READ:
 		ret = -EOPNOTSUPP;
 		break;
 	case MIPI_DSI_DCS_LONG_WRITE:
-		ret = mipi_dsi_dcs_write_buffer(dsi_device, data, len);
+		ret = mipi_dsi_dcs_write_buffer(dsi_device, payload_data, payload_size);
 		break;
 	default:
 		ret = -EINVAL;
@@ -183,9 +184,7 @@ static const u8 *mipi_exec_send_packet(struct intel_dsi *intel_dsi,
 		vlv_dsi_wait_for_fifo_empty(intel_dsi, port);
 
 out:
-	data += len;
-
-	return data;
+	return data + payload_size + 4;
 }
 
 static const u8 *mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data)
