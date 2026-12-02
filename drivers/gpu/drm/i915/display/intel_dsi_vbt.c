@@ -562,6 +562,14 @@ static int mipi_exec_spi(struct intel_dsi *intel_dsi, const u8 *data, int size)
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	int payload_size = data[5];
 
+	if (size && size < 6)
+		return -EINVAL;
+
+	payload_size = data[5];
+
+	if (size && size < payload_size + 6)
+		return -EINVAL;
+
 	drm_dbg_kms(display->drm, "Skipping SPI element execution\n");
 
 	return payload_size + 6;
