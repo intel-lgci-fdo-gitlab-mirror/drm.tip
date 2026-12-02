@@ -98,8 +98,7 @@ static enum port intel_dsi_seq_port_to_port(struct intel_dsi *intel_dsi,
 	return PORT_A;
 }
 
-static const u8 *mipi_exec_send_packet(struct intel_dsi *intel_dsi,
-				       const u8 *data)
+static int mipi_exec_send_packet(struct intel_dsi *intel_dsi, const u8 *data)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct mipi_dsi_device *dsi_device;
@@ -184,10 +183,10 @@ static const u8 *mipi_exec_send_packet(struct intel_dsi *intel_dsi,
 		vlv_dsi_wait_for_fifo_empty(intel_dsi, port);
 
 out:
-	return data + payload_size + 4;
+	return payload_size + 4;
 }
 
-static const u8 *mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	u32 delay = *((const u32 *) data);
@@ -195,9 +194,8 @@ static const u8 *mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data)
 	drm_dbg_kms(display->drm, "%d usecs\n", delay);
 
 	usleep_range(delay, delay + 10);
-	data += 4;
 
-	return data;
+	return 4;
 }
 
 static void soc_gpio_set_value(struct intel_connector *connector, u8 gpio_index,
@@ -393,7 +391,7 @@ static void icl_native_gpio_set_value(struct intel_display *display,
 	}
 }
 
-static const u8 *mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct intel_connector *connector = intel_dsi->attached_connector;
@@ -433,7 +431,7 @@ static const u8 *mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
 	else if (display->platform.cherryview)
 		chv_gpio_set_value(connector, gpio_source, gpio_number, value);
 
-	return data + payload_size;
+	return payload_size;
 }
 
 #ifdef CONFIG_ACPI
@@ -487,7 +485,7 @@ static inline void i2c_acpi_find_adapter(struct intel_dsi *intel_dsi,
 }
 #endif
 
-static const u8 *mipi_exec_i2c(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_i2c(struct intel_dsi *intel_dsi, const u8 *data)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct i2c_adapter *adapter;
@@ -535,19 +533,20 @@ static const u8 *mipi_exec_i2c(struct intel_dsi *intel_dsi, const u8 *data)
 err_alloc:
 	i2c_put_adapter(adapter);
 err_bus:
-	return data + payload_size + 7;
+	return payload_size + 7;
 }
 
-static const u8 *mipi_exec_spi(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_spi(struct intel_dsi *intel_dsi, const u8 *data)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
+	int payload_size = data[5];
 
 	drm_dbg_kms(display->drm, "Skipping SPI element execution\n");
 
-	return data + *(data + 5) + 6;
+	return payload_size + 6;
 }
 
-static const u8 *mipi_exec_pmic(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_pmic(struct intel_dsi *intel_dsi, const u8 *data)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 #ifdef CONFIG_PMIC_OPREGION
@@ -571,11 +570,11 @@ static const u8 *mipi_exec_pmic(struct intel_dsi *intel_dsi, const u8 *data)
 		"Your hardware requires CONFIG_PMIC_OPREGION and it is not set\n");
 #endif
 
-	return data + 15;
+	return 15;
 }
 
-typedef const u8 * (*fn_mipi_elem_exec)(struct intel_dsi *intel_dsi,
-					const u8 *data);
+typedef int (*fn_mipi_elem_exec)(struct intel_dsi *intel_dsi, const u8 *data);
+
 static const fn_mipi_elem_exec exec_elem[] = {
 	[MIPI_SEQ_ELEM_SEND_PKT] = mipi_exec_send_packet,
 	[MIPI_SEQ_ELEM_DELAY] = mipi_exec_delay,
@@ -656,16 +655,18 @@ static void intel_dsi_vbt_exec(struct intel_dsi *intel_dsi,
 			operation_size = *data++;
 
 		if (mipi_elem_exec) {
-			const u8 *next = data + operation_size;
+			int ret;
 
-			data = mipi_elem_exec(intel_dsi, data);
+			ret = mipi_elem_exec(intel_dsi, data);
 
 			/* Consistency check if we have size. */
-			if (operation_size && data != next) {
+			if (operation_size && ret != operation_size) {
 				drm_err(display->drm,
 					"Inconsistent operation size\n");
 				return;
 			}
+
+			data += ret;
 		} else if (operation_size) {
 			/* We have size, skip. */
 			drm_dbg_kms(display->drm,
