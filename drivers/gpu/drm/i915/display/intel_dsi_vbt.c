@@ -644,42 +644,41 @@ static void intel_dsi_vbt_exec(struct intel_dsi *intel_dsi,
 	while (*data != MIPI_SEQ_ELEM_END) {
 		u8 operation_byte = *data++;
 		u8 operation_size = 0;
+		int ret;
+
+		/* Size of Operation. */
+		if (connector->panel.vbt.dsi.seq_version >= 3)
+			operation_size = *data++;
 
 		if (operation_byte < ARRAY_SIZE(exec_elem))
 			mipi_elem_exec = exec_elem[operation_byte];
 		else
 			mipi_elem_exec = NULL;
 
-		/* Size of Operation. */
-		if (connector->panel.vbt.dsi.seq_version >= 3)
-			operation_size = *data++;
-
-		if (mipi_elem_exec) {
-			int ret;
-
-			ret = mipi_elem_exec(intel_dsi, data);
-
-			/* Consistency check if we have size. */
-			if (operation_size && ret != operation_size) {
-				drm_err(display->drm,
-					"Inconsistent operation size\n");
+		if (!mipi_elem_exec) {
+			if (!operation_size) {
+				/* No size, can't skip without parsing. */
+				drm_err(display->drm, "Unsupported MIPI operation byte %u\n",
+					operation_byte);
 				return;
 			}
 
-			data += ret;
-		} else if (operation_size) {
 			/* We have size, skip. */
-			drm_dbg_kms(display->drm,
-				    "Unsupported MIPI operation byte %u\n",
+			drm_dbg_kms(display->drm, "Unsupported MIPI operation byte %u\n",
 				    operation_byte);
 			data += operation_size;
-		} else {
-			/* No size, can't skip without parsing. */
-			drm_err(display->drm,
-				"Unsupported MIPI operation byte %u\n",
-				operation_byte);
+			continue;
+		}
+
+		ret = mipi_elem_exec(intel_dsi, data);
+
+		/* Consistency check if we have size. */
+		if (operation_size && ret != operation_size) {
+			drm_err(display->drm, "Inconsistent operation size\n");
 			return;
 		}
+
+		data += ret;
 	}
 }
 
