@@ -398,6 +398,22 @@ static bool ras_counter_is_valid(struct xe_device *xe, struct xe_ras_error_class
 	return true;
 }
 
+/* Check for a repeated DB-ECC error on an already hard-offlined page */
+static bool is_recurrent_db_ecc(struct xe_device *xe, struct xe_ras_error_array *arr)
+{
+	struct xe_ras_memory_error *info = (void *)arr->details;
+
+	if (arr->counter.common.component != XE_RAS_COMP_DEVICE_MEMORY ||
+	    info->category != XE_RAS_MEMORY_DB_ECC)
+		return false;
+
+	/* Report all errors when page offlining is disabled */
+	if (!xe_ras_get_enable_vram_page_offline(xe))
+		return false;
+
+	return page_is_hard_offlined(xe, info->sw_address);
+}
+
 /*
  * Fetch and process offline list and queue from firmware via mailbox. @notify_fw controls
  * whether firmware is notified of the offline/remove action.
@@ -880,13 +896,15 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 			if (!ras_counter_is_valid(xe, &arr->counter))
 				continue;
 
-			xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
-				sev_to_str(severity));
+			if (!is_recurrent_db_ecc(xe, arr)) {
+				xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
+					sev_to_str(severity));
 
-			/* Send event once per component */
-			if (!(sent & BIT(component))) {
-				sent |= BIT(component);
-				ras_send_error_event(xe, severity, component);
+				/* Send event once per component */
+				if (!(sent & BIT(component))) {
+					sent |= BIT(component);
+					ras_send_error_event(xe, severity, component);
+				}
 			}
 
 			switch (component) {
