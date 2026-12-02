@@ -98,7 +98,7 @@ static enum port intel_dsi_seq_port_to_port(struct intel_dsi *intel_dsi,
 	return PORT_A;
 }
 
-static int mipi_exec_send_packet(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_send_packet(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct mipi_dsi_device *dsi_device;
@@ -186,7 +186,7 @@ out:
 	return payload_size + 4;
 }
 
-static int mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_delay(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	u32 delay = *((const u32 *) data);
@@ -391,7 +391,7 @@ static void icl_native_gpio_set_value(struct intel_display *display,
 	}
 }
 
-static int mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_gpio(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct intel_connector *connector = intel_dsi->attached_connector;
@@ -485,7 +485,7 @@ static inline void i2c_acpi_find_adapter(struct intel_dsi *intel_dsi,
 }
 #endif
 
-static int mipi_exec_i2c(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_i2c(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	struct i2c_adapter *adapter;
@@ -536,7 +536,7 @@ err_bus:
 	return payload_size + 7;
 }
 
-static int mipi_exec_spi(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_spi(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 	int payload_size = data[5];
@@ -546,7 +546,7 @@ static int mipi_exec_spi(struct intel_dsi *intel_dsi, const u8 *data)
 	return payload_size + 6;
 }
 
-static int mipi_exec_pmic(struct intel_dsi *intel_dsi, const u8 *data)
+static int mipi_exec_pmic(struct intel_dsi *intel_dsi, const u8 *data, int size)
 {
 	struct intel_display *display = to_intel_display(&intel_dsi->base);
 #ifdef CONFIG_PMIC_OPREGION
@@ -573,7 +573,7 @@ static int mipi_exec_pmic(struct intel_dsi *intel_dsi, const u8 *data)
 	return 15;
 }
 
-typedef int (*fn_mipi_elem_exec)(struct intel_dsi *intel_dsi, const u8 *data);
+typedef int (*fn_mipi_elem_exec)(struct intel_dsi *intel_dsi, const u8 *data, int size);
 
 static const fn_mipi_elem_exec exec_elem[] = {
 	[MIPI_SEQ_ELEM_SEND_PKT] = mipi_exec_send_packet,
@@ -643,7 +643,7 @@ static void intel_dsi_vbt_exec(struct intel_dsi *intel_dsi,
 
 	while (*data != MIPI_SEQ_ELEM_END) {
 		u8 operation_byte = *data++;
-		u8 operation_size = 0;
+		int operation_size = 0;
 		int ret;
 
 		/* Size of Operation. */
@@ -670,7 +670,7 @@ static void intel_dsi_vbt_exec(struct intel_dsi *intel_dsi,
 			continue;
 		}
 
-		ret = mipi_elem_exec(intel_dsi, data);
+		ret = mipi_elem_exec(intel_dsi, data, operation_size);
 		if (ret < 0) {
 			if (!operation_size) {
 				/* No size, can't continue without parse result. */
