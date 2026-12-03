@@ -9,6 +9,20 @@
 struct device;
 struct xe_device;
 
+/**
+ * enum xe_pmt_record - PMT record a region belongs to
+ * @XE_PMT_PUNIT: PUNIT
+ * @XE_PMT_OOBMSM_0: first OOBMSM
+ * @XE_PMT_OOBMSM_1: second OOBMSM
+ *
+ * The values match the Record-ID field of the PMT GUID.
+ */
+enum xe_pmt_record {
+	XE_PMT_PUNIT,
+	XE_PMT_OOBMSM_0,
+	XE_PMT_OOBMSM_1,
+};
+
 void xe_vsec_init(struct xe_device *xe);
 void xe_vsec_remove(struct xe_device *xe);
 int xe_vsec_get_guid(struct xe_device *xe, u32 *guid);
