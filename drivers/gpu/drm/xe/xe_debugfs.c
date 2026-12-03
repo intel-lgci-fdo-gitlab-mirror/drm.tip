@@ -153,16 +153,9 @@ static void read_residency_counter(struct xe_device *xe, u32 offset, const char 
 				   struct drm_printer *p)
 {
 	u64 residency = 0;
-	u32 guid;
 	int ret;
 
-	ret = xe_vsec_get_guid(xe, &guid);
-	if (ret) {
-		drm_warn(&xe->drm, "PMT device is not available: %d\n", ret);
-		return;
-	}
-
-	ret = xe_pmt_telem_read(xe->drm.dev, guid, &residency, offset, sizeof(residency));
+	ret = xe_pmt_read(xe, XE_PMT_PUNIT, 0, offset, &residency, sizeof(residency));
 	if (ret != sizeof(residency)) {
 		drm_warn(&xe->drm, "%s counter failed to read, ret %d\n", name, ret);
 		return;
