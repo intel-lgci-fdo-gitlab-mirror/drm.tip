@@ -933,6 +933,12 @@ static struct xe_gt *alloc_primary_gt(struct xe_tile *tile,
 		!(GRAPHICS_VERx100(xe) == 3510 && xe->info.step.graphics < STEP_B0);
 	gt->info.multi_queue_engine_class_mask = graphics_desc->multi_queue_engine_class_mask;
 	if (!xe_configfs_get_enable_multi_queue(to_pci_dev(xe->drm.dev))) {
+		/* GuC is shared with VFs and PF must prepare their multi-queue resources */
+		if (IS_SRIOV_PF(xe) && gt->info.multi_queue_engine_class_mask) {
+			xe_gt_err(gt, "Can't disable multi-queue in SR-IOV PF mode, disable SR-IOV first (sriov/max_vfs=0)!\n");
+			return ERR_PTR(-ENODEV);
+		}
+
 		xe_gt_info(gt, "Multi-queue disabled via configfs\n");
 		gt->info.multi_queue_engine_class_mask = 0;
 	}

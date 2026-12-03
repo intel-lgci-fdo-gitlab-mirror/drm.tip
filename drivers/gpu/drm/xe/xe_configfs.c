@@ -139,6 +139,12 @@
  *
  *	# echo 0 > /sys/kernel/config/xe/0000:03:00.0/enable_multi_queue
  *
+ * Multi-queue can't be disabled on an SR-IOV PF, because the GuC is shared with
+ * the VFs and each VF decides on its own whether it uses multi-queue. Setting 0
+ * on a PF makes the probe fail. To disable multi-queue on such a device,
+ * disable SR-IOV first, e.g. with ``sriov/max_vfs`` set to 0, so the device
+ * runs as native.
+ *
  * This attribute can only be set before binding to the device.
  *
  * PSMI
