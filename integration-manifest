@@ -1,0 +1,44 @@
+drm drm-fixes 4cd3c5bdf16789fc8c8736ed1a1a645b8cecb3b6
+	i915/vma: use kfree_rcu to make sure vma are freed after a rcu grace period
+drm-misc drm-misc-fixes 502ea48d0d8fa5dd0c31dc449efb3d82deef8efe
+	drm/imagination: Don't truncate the layer count in max_rts
+drm-rust drm-rust-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-intel drm-intel-fixes 5e42db3b6a25a91d8361af84705a835f710a9c64
+	drm/i915/cdclk: Fix 2 PPC hscale adjustment for min CDCLK
+drm-xe drm-xe-fixes 768b0a41fe043deeacca43848f141cb8eff5eaca
+	drm/xe/guc: Sanity check GuC-reported hwconfig table size
+drm-amdgpu drm-amdgpu-fixes e8d8f603c33aa045bf5636a49cea47818a9fe4df
+	drm/amdkfd: only fence and flush the devices whose queues got suspended
+drm drm-next fbb92c0bbf597c21d57d52e8f99f9eabfbf3adbc
+	Merge tag 'drm-misc-next-2026-11-27' of https://gitlab.freedesktop.org/drm/misc/kernel into drm-next
+drm-misc drm-misc-next-fixes 9a96e169c9267af918d28fb291df948d83112807
+	drm/panthor: Move cache-flush after UPDATE(UNMAPPED)
+drm-rust drm-rust-next-fixes d511064b2e732b7152a542d589d07a4814c1b674
+	rust: drm: Remove unused flags argument from Registration::new()
+drm-intel drm-intel-next-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-xe drm-xe-next-fixes cee9395acd8043be0644b25c34bfa86623f2b935
+	Linux 7.3-rc1
+drm-amdgpu drm-amdgpu-next-fixes fbb201890156e04b062c4488d1b500de52367684
+	drm/amd/display: refresh cached HDMI FreeSync state
+drm-misc drm-misc-next 664e5c7e766d077026981fc08ecedf94be5bff62
+	drm/panthor: Add Mali v15 hardware support
+drm-rust drm-rust-next d9da44362d77bcbf1f5bfd2ba1c514e776fdb07c
+	gpu: nova-core: gsp: add the load-and-execute event dispatcher
+drm-intel drm-intel-next a85ced4de18e025ea920f8bbb750730dffa3994b
+	drm/i915/de: Document intel_de_write8()'s usage restrictions
+drm-intel drm-intel-gt-next 71c055728b729a412e71d38daad6e1baf4739d7e
+	drm/i915/selftests: take error_mutex in stolen reset test
+drm-xe drm-xe-next d2d544ad2d8c0c0edc344e7f49d774c4f68dc9b1
+	drm/xe/debugfs: Fix the indentation of a return statement
+drm-amdgpu drm-amdgpu-next 1593170fbfe185c107343775d7fae86b6354bd86
+	drm/amdgpu/gfx9: make room for the SPM VMID write in the compute rings
+drm-intel topic/core-for-CI 94e077045a3b724e08614a2b462a4f9dd17e5b0b
+	ALSA: hda: intel: Remove unused free_on_error from azx_probe_continue()
+drm-xe topic/xe-for-CI 2a3310be28182bbbe040fae6c8dfca24c1812c26
+	drm/xe/pvc: Add GuC firmware definition
+drm topic/drm-next-nouveau-r570 6cc6e08d4542473d79ea83d9123d9d35e9c01c92
+	drm/nouveau/kms: add support for GB20x
+drm topic/pci-vgaarb-rework 93d41424caf7569ab50092a922477e2a881232b4
+	PCI/VGA: pass a data pointer to be used in the decode callback (v2)
