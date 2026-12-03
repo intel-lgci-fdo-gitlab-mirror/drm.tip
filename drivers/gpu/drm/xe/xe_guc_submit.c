@@ -2466,10 +2466,13 @@ static bool __guc_exec_queue_resume(struct xe_exec_queue *q)
 	xe_sched_msg_lock(sched);
 	/*
 	 * A killed, banned or wedged queue keeps suspend_pending set until it
-	 * is torn down, so only assert the flag is clear otherwise.
+	 * is torn down. While submission is stopped (GT reset) a queued SUSPEND
+	 * cannot run, so the flag stays set; it is processed before this RESUME
+	 * once submission restarts. Only assert the flag is clear otherwise.
 	 */
 	xe_gt_assert(guc_to_gt(guc), !ge->suspend_pending ||
-		     exec_queue_killed_or_banned_or_wedged(q));
+		     exec_queue_killed_or_banned_or_wedged(q) ||
+		     xe_guc_read_stopped(guc));
 	xe_gt_assert(guc_to_gt(guc), ge->suspend_count > 0);
 	last = (--ge->suspend_count == 0);
 	if (last) {

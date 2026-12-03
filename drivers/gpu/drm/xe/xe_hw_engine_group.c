@@ -44,6 +44,10 @@ hw_engine_group_resume_lr_jobs_func(struct work_struct *w)
 		if (!READ_ONCE(q->lr.suspended))
 			continue;
 
+		/* resume() asserts the suspend fence has signalled, so drain it first. */
+		if (q->ops->suspend_wait_blocking(q) || q->ops->reset_status(q))
+			continue;
+
 		WRITE_ONCE(q->lr.suspended, false);
 		q->ops->resume(q);
 	}
