@@ -413,19 +413,24 @@ ALLOW_ERROR_INJECTION(xe_pcode_probe_early, ERRNO); /* See xe_pci_probe */
  */
 int xe_get_pcode_version(struct xe_device *xe, struct xe_pcode_version *version)
 {
-	u64 val;
+	u64 minor, major, engg;
 	int ret;
-
-	BUILD_BUG_ON(sizeof(*version) != sizeof(val));
 
 	guard(xe_pm_runtime)(xe);
 
-	ret = xe_pmt_read_sample(xe, XE_PMT_PUNIT_VERSION, &val);
+	ret = xe_pmt_read_sample(xe, XE_PMT_MINOR_VERSION, &minor);
+	if (!ret)
+		ret = xe_pmt_read_sample(xe, XE_PMT_MAJOR_VERSION, &major);
+	if (!ret)
+		ret = xe_pmt_read_sample(xe, XE_PMT_ENGINEERING_VERSION, &engg);
 	if (ret) {
 		xe_warn(xe, "pcode version read from PMT failed, ret %pe\n", ERR_PTR(ret));
 		return ret;
 	}
-	memcpy(version, &val, sizeof(*version));
+
+	version->minor = minor;
+	version->major = major;
+	version->engg = engg;
 	xe_dbg(xe, "pcode version major %u minor %u engg %u\n", version->major,
 	       version->minor, version->engg);
 	return 0;

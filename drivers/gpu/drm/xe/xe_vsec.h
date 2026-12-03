@@ -16,7 +16,9 @@ struct xe_device;
  * @XE_PMT_FAN1_PWM: PWM of fan 1
  * @XE_PMT_FAN2_PWM: PWM of fan 2
  * @XE_PMT_FAN3_PWM: PWM of fan 3
- * @XE_PMT_PUNIT_VERSION: PUNIT firmware version, as struct xe_pcode_version
+ * @XE_PMT_MINOR_VERSION: PUNIT firmware minor version
+ * @XE_PMT_MAJOR_VERSION: PUNIT firmware major version
+ * @XE_PMT_ENGINEERING_VERSION: PUNIT firmware engineering version
  * @XE_PMT_G2_RESIDENCY: package G2 residency
  * @XE_PMT_G6_RESIDENCY: package G6 residency
  * @XE_PMT_G7_RESIDENCY: package G7 residency
@@ -38,7 +40,9 @@ enum xe_pmt_sample {
 	XE_PMT_FAN1_PWM,
 	XE_PMT_FAN2_PWM,
 	XE_PMT_FAN3_PWM,
-	XE_PMT_PUNIT_VERSION,
+	XE_PMT_MINOR_VERSION,
+	XE_PMT_MAJOR_VERSION,
+	XE_PMT_ENGINEERING_VERSION,
 	XE_PMT_G2_RESIDENCY,
 	XE_PMT_G6_RESIDENCY,
 	XE_PMT_G7_RESIDENCY,
