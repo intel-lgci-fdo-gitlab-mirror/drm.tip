@@ -725,9 +725,6 @@ int xe_device_probe_early(struct xe_device *xe)
 {
 	int err;
 
-	xe_wa_device_init(xe);
-	xe_wa_process_device_oob(xe);
-
 	err = xe_mmio_probe_early(xe);
 	if (err)
 		return err;
@@ -908,6 +905,15 @@ static void xe_uid_probe(struct xe_device *xe)
 {
 	if (xe->info.has_device_uid)
 		xe->device_uid = xe_mmio_read64_2x32(xe_root_tile_mmio(xe), CRI_DEVICE_UID);
+}
+
+static void xe_device_force_wake_stop(struct xe_device *xe)
+{
+	struct xe_gt *gt;
+	u8 id;
+
+	for_each_gt(gt, xe, id)
+		xe_force_wake_stop(gt_to_fw(gt));
 }
 
 int xe_device_probe(struct xe_device *xe)
@@ -1133,6 +1139,7 @@ err_unregister_vsec:
 err_unregister_display:
 	xe_display_unregister(xe);
 	drm_dev_unplug(&xe->drm);
+	xe_device_force_wake_stop(xe);
 
 	return err;
 }
@@ -1144,6 +1151,7 @@ void xe_device_remove(struct xe_device *xe)
 	xe_display_unregister(xe);
 
 	drm_dev_unplug(&xe->drm);
+	xe_device_force_wake_stop(xe);
 
 	xe_bo_pci_dev_remove_all(xe);
 }
@@ -1451,6 +1459,9 @@ int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 		}
 	}
 
+	for_each_gt(gt, xe, id)
+		xe_force_wake_assert_settled(gt_to_fw(gt));
+
 	xe_irq_suspend(xe);
 
 	if (flr) {
@@ -1522,6 +1533,9 @@ int xe_device_resume(struct xe_device *xe, bool flr)
 		if (err)
 			return err;
 	}
+
+	for_each_tile(tile, xe, id)
+		xe_ggtt_resume(tile->mem.ggtt);
 
 	xe_i2c_pm_resume(xe, true);
 
