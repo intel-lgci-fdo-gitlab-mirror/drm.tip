@@ -255,6 +255,11 @@ static inline const char *comp_to_str(u8 component)
 	return xe_ras_components[component];
 }
 
+static bool page_is_hard_offlined(struct xe_device *xe, u64 page_address)
+{
+	return !!xa_load(&xe->ras.state.offlined_pages, page_address >> XE_PTE_SHIFT);
+}
+
 static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 				 enum xe_ras_page_action action)
 {
@@ -312,7 +317,6 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 
 static int handle_page_offline(struct xe_device *xe, u64 page_address, bool notify_fw)
 {
-	struct xe_ras_state *state = &xe->ras.state;
 	enum xe_ras_page_action action;
 	u64 addr;
 	int ret;
@@ -357,7 +361,7 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 	case -EEXIST:
 		xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
 		       page_address);
-		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
+		if (page_is_hard_offlined(xe, page_address))
 			action = XE_RAS_PAGE_ACTION_REMOVE;
 		else
 			action = XE_RAS_PAGE_ACTION_OFFLINE;
