@@ -292,6 +292,10 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 	if (ret) {
 		xe_err(xe, "sysctrl: page offline command failed with status %#x\n",
 		       response.status);
+		if (response.status == XE_RAS_STATUS_INSUFFICIENT_RESOURCES) {
+			xe_err(xe, "[RAS]: page offline list is full\n");
+			xe_wedge_declare(xe, 0);
+		}
 		return ret;
 	}
 
