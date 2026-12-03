@@ -473,6 +473,11 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
 			return;
 		}
 	} while (common->additional_data);
+
+	if (!xe_wedged(xe) && list_req && state->max_pages && total_pages >= state->max_pages) {
+		xe_err(xe, "[RAS]: page offline list is full\n");
+		xe_wedge_declare(xe, 0);
+	}
 }
 
 /*
@@ -1558,6 +1563,9 @@ int xe_ras_init(struct xe_device *xe)
 	ret = devm_device_add_group(xe->drm.dev, &gpu_health_group);
 	if (ret)
 		return ret;
+
+	if (xe_wedged(xe))
+		return -ECANCELED;
 
 	return xe_cper_sysfs_init(xe);
 }
