@@ -6,6 +6,10 @@
 #include <linux/aer.h>
 #include <linux/bitfield.h>
 
+#if IS_ENABLED(CONFIG_X86)
+#include <asm/hypervisor.h>
+#endif
+
 #include <generated/xe_device_wa_oob.h>
 
 #include "xe_assert.h"
@@ -539,35 +543,55 @@ static int ras_config(struct xe_device *xe, enum xe_ras_config config,
 	}
 
 	if (response.size)
-		xe_dbg(xe, "[RAS]: %s config %u, data (%u bytes): %*ph\n",
-		       action_to_str(response.action), response.config, response.size,
-		       (int)min(response.size, sizeof(response.data)), response.data);
+		xe_debug(xe, "[RAS]: %s config %u, data (%u bytes): %*ph\n",
+			 action_to_str(response.action), response.config, response.size,
+			 (int)min(response.size, sizeof(response.data)), response.data);
 
 	return 0;
+}
+
+static bool xe_run_as_guest(void)
+{
+#if IS_ENABLED(CONFIG_X86)
+	return !hypervisor_is_type(X86_HYPER_NATIVE);
+#else
+	return false;
+#endif
+}
+
+static void ras_usp_aer_config_mailbox(struct xe_device *xe)
+{
+	enum xe_ras_config config = XE_RAS_CONFIG_USP_AER_UNCOR_INTERNAL_NONFATAL;
+	int ret;
+
+	ret = ras_config(xe, config, XE_RAS_CONFIG_ACTION_SET);
+	if (ret)
+		return;
+
+	/* Read the configuration */
+	ras_config(xe, config, XE_RAS_CONFIG_ACTION_GET);
 }
 
 static void ras_usp_aer_init(struct xe_device *xe)
 {
 	struct pci_dev *pdev = to_pci_dev(xe->drm.dev);
-	enum xe_ras_config config;
 	struct pci_dev *usp;
 	u16 aer_cap;
 	u32 status;
-	int ret;
+
+	if (xe_run_as_guest()) {
+		xe_info(xe, "[RAS]: running as guest, using sysctrl mailbox\n");
+		ras_usp_aer_config_mailbox(xe);
+		return;
+	}
 
 	usp = xe_pci_get_usp_dev(pdev);
 	if (!usp)
 		return;
 
 	if (!pcie_aer_is_native(usp)) {
-		config = XE_RAS_CONFIG_USP_AER_UNCOR_INTERNAL_NONFATAL;
-
-		ret = ras_config(xe, config, XE_RAS_CONFIG_ACTION_SET);
-		if (ret)
-			return;
-
-		/* Read the configuration */
-		ras_config(xe, config, XE_RAS_CONFIG_ACTION_GET);
+		xe_info(xe, "[RAS]: USP AER is non-native, using sysctrl mailbox\n");
+		ras_usp_aer_config_mailbox(xe);
 		return;
 	}
 
