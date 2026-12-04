@@ -344,6 +344,21 @@ static void pc_set_cur_freq(struct xe_guc_pc *pc, u32 freq)
 	pc_set_manual_rp_ctrl(pc, false);
 }
 
+static int pc_set_ignore_eff_freq(struct xe_guc_pc *pc, u32 val)
+{
+	struct xe_gt *gt = pc_to_gt(pc);
+	int ret;
+
+	xe_device_assert_mem_access(pc_to_xe(pc));
+
+	ret = pc_action_set_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY, val);
+	if (ret)
+		xe_gt_err_once(gt, "Failed to set ignore_eff_freq to %u, %pe\n",
+			       val, ERR_PTR(ret));
+
+	return ret;
+}
+
 static bool pc_freq_in_range(struct xe_guc_pc *pc, u32 freq)
 {
 	/*
@@ -357,13 +372,6 @@ static int pc_set_min_freq(struct xe_guc_pc *pc, u32 freq)
 {
 	if (!pc_freq_in_range(pc, freq))
 		return -EINVAL;
-
-	/*
-	 * GuC policy is to elevate minimum frequency to the efficient levels
-	 * Our goal is to have the admin choices respected.
-	 */
-	pc_action_set_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY,
-			    freq < xe_guc_pc_get_rpe_freq(pc));
 
 	return pc_action_set_param(pc,
 				   SLPC_PARAM_GLOBAL_MIN_GT_UNSLICE_FREQ_MHZ,
@@ -615,7 +623,10 @@ static int xe_guc_pc_get_min_freq_locked(struct xe_guc_pc *pc, u32 *freq)
 
 	/* In the middle of a temporary freq cap, return stashed or min freq */
 	if (pc->mert_freq_cap_active) {
-		*freq = pc->user_requested_min ?: pc->stashed_min_freq;
+		u32 min = pc->user_requested_min ?: pc->stashed_min_freq;
+
+		/* Return what GuC would report based on ignore_eff_freq */
+		*freq = !pc->ignore_eff_freq ? max(min, xe_guc_pc_get_rpe_freq(pc)) : min;
 		return 0;
 	}
 
@@ -947,6 +958,15 @@ static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
 
 	lockdep_assert_held(&pc->freq_lock);
 
+	/*
+	 * GuC enables RPe by default during SLPC reset, regardless of
+	 * ignore_eff_freq. Disable it so min_freq below reflects the true GT
+	 * min freq.
+	 */
+	ret = pc_set_ignore_eff_freq(pc, 1);
+	if (ret)
+		goto out;
+
 	ret = pc_action_query_task_state(pc);
 	if (ret)
 		goto out;
@@ -1103,11 +1123,22 @@ void xe_guc_pc_remove_flush_freq_limit(struct xe_guc_pc *pc)
 static int pc_set_mert_freq_cap(struct xe_guc_pc *pc)
 {
 	int ret;
+	u32 mert_freq_cap;
 
 	if (!XE_GT_WA(pc_to_gt(pc), 22019338487))
 		return 0;
 
 	guard(mutex)(&pc->freq_lock);
+
+	/*
+	 * Disable the RPe floor so the min queried below reflects the real
+	 * underlying minimum (RPn or user_requested_min) instead of a value
+	 * GuC may have elevated to RPe. This stays disabled until
+	 * xe_guc_pc_restore_stashed_freq() reinstates it.
+	 */
+	ret = pc_set_ignore_eff_freq(pc, 1);
+	if (ret)
+		return ret;
 
 	/*
 	 * Get updated min/max and stash them.
@@ -1121,7 +1152,9 @@ static int pc_set_mert_freq_cap(struct xe_guc_pc *pc)
 	/*
 	 * Ensure min and max are bound by MERT_FREQ_CAP until driver loads.
 	 */
-	ret = pc_set_min_freq(pc, min(xe_guc_pc_get_rpe_freq(pc), pc_max_freq_cap(pc)));
+	mert_freq_cap = min(xe_guc_pc_get_rpe_freq(pc), pc_max_freq_cap(pc));
+
+	ret = pc_set_min_freq(pc, mert_freq_cap);
 	if (!ret)
 		ret = pc_set_max_freq(pc, min(pc->rp0_freq, pc_max_freq_cap(pc)));
 
@@ -1153,9 +1186,11 @@ int xe_guc_pc_restore_stashed_freq(struct xe_guc_pc *pc)
 
 	/* Apply any user min/max request made while the cap was active, else the stash. */
 	ret = pc_set_max_freq(pc, pc->user_requested_max ?: pc->stashed_max_freq);
-
 	if (!ret)
 		ret = pc_set_min_freq(pc, pc->user_requested_min ?: pc->stashed_min_freq);
+	/* Restore ignore_eff_freq override from pc_set_mert_freq_cap(). */
+	if (!ret)
+		ret = pc_set_ignore_eff_freq(pc, pc->ignore_eff_freq);
 	if (!ret)
 		pc->mert_freq_cap_active = false;
 
@@ -1189,6 +1224,11 @@ static int pc_init_freqs(struct xe_guc_pc *pc)
 
 	pc_init_pcode_freq(pc);
 
+	/* Restore ignore_eff_freq */
+	ret = pc_set_ignore_eff_freq(pc, pc->ignore_eff_freq);
+	if (ret)
+		goto out;
+
 	/*
 	 * The frequencies are really ready for use only after the user
 	 * requested ones got restored.
@@ -1207,6 +1247,32 @@ static int pc_action_set_strategy(struct xe_guc_pc *pc, u32 val)
 	ret = pc_action_set_param(pc,
 				  SLPC_PARAM_STRATEGIES,
 				  val);
+
+	return ret;
+}
+
+int xe_guc_pc_set_ignore_eff_freq(struct xe_guc_pc *pc, u32 val)
+{
+	int ret = 0;
+
+	guard(mutex)(&pc->freq_lock);
+
+	/* Might be in the middle of a gt reset */
+	if (!pc->freq_ready)
+		return -EAGAIN;
+
+	if (!pc->mert_freq_cap_active) {
+		/*
+		 * If ignore_eff_freq == 0, GuC elevates min_freq to RPe when
+		 * enabled, and resets it back to the previously set min when
+		 * disabled (ignore_eff_freq == 1), so no explicit set_min_freq
+		 * request is needed here.
+		 */
+		ret = pc_set_ignore_eff_freq(pc, val);
+	}
+
+	if (!ret)
+		pc->ignore_eff_freq = val;
 
 	return ret;
 }
@@ -1447,6 +1513,7 @@ int xe_guc_pc_init(struct xe_guc_pc *pc)
 	pc->bo = bo;
 
 	pc->power_profile = SLPC_POWER_PROFILE_BASE;
+	pc->ignore_eff_freq = false;
 
 	return devm_add_action_or_reset(xe->drm.dev, xe_guc_pc_fini_hw, pc);
 }
