@@ -742,6 +742,27 @@ err_name:
 	return err;
 }
 
+/*
+ * Video decode engines share some units in pairs (VCS0/VCS1, VCS2/VCS3, ...),
+ * and only engines from different pairs can work together on the same frame.
+ * GuC requires the engines of a parallel exec queue to be logically
+ * contiguous, so number the even physical instances first, then the odd ones.
+ * This way logically adjacent engines are on different pairs.
+ */
+static void hw_engine_setup_vcs_logical_order(struct xe_gt *gt)
+{
+	static const u8 order[] = { 0, 2, 4, 6, 1, 3, 5, 7 };
+	int logical_instance = 0;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(order); i++) {
+		struct xe_hw_engine *hwe = &gt->hw_engines[XE_HW_ENGINE_VCS0 + order[i]];
+
+		if (xe_hw_engine_is_valid(hwe))
+			hwe->logical_instance = logical_instance++;
+	}
+}
+
 static int hw_engine_setup_logical_and_paging_mapping(struct xe_gt *gt)
 {
 	struct xe_device *xe = gt_to_xe(gt);
@@ -798,6 +819,11 @@ static int hw_engine_setup_logical_and_paging_mapping(struct xe_gt *gt)
 	/* FIXME: Doing a simple logical mapping that works for most hardware */
 	for (class = 0; class < XE_ENGINE_CLASS_MAX; ++class) {
 		int logical_instance = 0;
+
+		if (class == XE_ENGINE_CLASS_VIDEO_DECODE) {
+			hw_engine_setup_vcs_logical_order(gt);
+			continue;
+		}
 
 		for_each_hw_engine(hwe, gt, id) {
 			if (hwe->class == class) {
