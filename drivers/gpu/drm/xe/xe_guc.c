@@ -763,6 +763,8 @@ static int vf_guc_init_noalloc(struct xe_guc *guc)
 	if (err)
 		return err;
 
+	xe_gt_sriov_vf_check_multi_queue(gt);
+
 	return 0;
 }
 
@@ -1771,7 +1773,7 @@ void xe_guc_sanitize(struct xe_guc *guc)
  */
 void xe_guc_flr_prepare(struct xe_guc *guc)
 {
-	if (!xe_uc_fw_is_loadable(&guc->fw))
+	if (!xe_device_uc_enabled(guc_to_xe(guc)))
 		return;
 
 	xe_guc_submit_stop(guc);
