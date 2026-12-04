@@ -1,0 +1,44 @@
+drm drm-fixes be70623d1c7805cbece50396dd6622e1ec8ed568
+	Merge tag 'drm-xe-fixes-2026-12-03' of https://gitlab.freedesktop.org/drm/xe/kernel into drm-fixes
+drm-misc drm-misc-fixes ae720e1e682846a3c23ba572d96a38f46709bef0
+	drm/nouveau/intr: do not unmask hardware interrupts while unarmed
+drm-rust drm-rust-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-intel drm-intel-fixes 5e42db3b6a25a91d8361af84705a835f710a9c64
+	drm/i915/cdclk: Fix 2 PPC hscale adjustment for min CDCLK
+drm-xe drm-xe-fixes 768b0a41fe043deeacca43848f141cb8eff5eaca
+	drm/xe/guc: Sanity check GuC-reported hwconfig table size
+drm-amdgpu drm-amdgpu-fixes e8d8f603c33aa045bf5636a49cea47818a9fe4df
+	drm/amdkfd: only fence and flush the devices whose queues got suspended
+drm drm-next cf796e07b30c3895ef26ca07265eaf2d89bdf564
+	Merge tag 'amd-drm-next-7.5-2026-11-26' of https://gitlab.freedesktop.org/drm/amdgpu/kernel into drm-next
+drm-misc drm-misc-next-fixes 9a96e169c9267af918d28fb291df948d83112807
+	drm/panthor: Move cache-flush after UPDATE(UNMAPPED)
+drm-rust drm-rust-next-fixes d511064b2e732b7152a542d589d07a4814c1b674
+	rust: drm: Remove unused flags argument from Registration::new()
+drm-intel drm-intel-next-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-xe drm-xe-next-fixes cee9395acd8043be0644b25c34bfa86623f2b935
+	Linux 7.3-rc1
+drm-amdgpu drm-amdgpu-next-fixes fbb201890156e04b062c4488d1b500de52367684
+	drm/amd/display: refresh cached HDMI FreeSync state
+drm-misc drm-misc-next 2bb347c826734b49cc3144a727c2b1ac255641a1
+	drm/nouveau/dispnv04: Fix PCI device reference leaks on nForce
+drm-rust drm-rust-next d9da44362d77bcbf1f5bfd2ba1c514e776fdb07c
+	gpu: nova-core: gsp: add the load-and-execute event dispatcher
+drm-intel drm-intel-next a08e6997fa58b24a535134679240c593e8a63a0b
+	drm/i915/pxp: access the component data under lock when sending stream messages
+drm-intel drm-intel-gt-next 71c055728b729a412e71d38daad6e1baf4739d7e
+	drm/i915/selftests: take error_mutex in stolen reset test
+drm-xe drm-xe-next d7746fe25405987f3ff9e28c17474edd8ce662b6
+	drm/xe/nvlp: Drop force_probe requirement
+drm-amdgpu drm-amdgpu-next 1593170fbfe185c107343775d7fae86b6354bd86
+	drm/amdgpu/gfx9: make room for the SPM VMID write in the compute rings
+drm-intel topic/core-for-CI 9fa2f96677178cdbfe83b7fc714c081312f482bf
+	Revert "lockdep: Enable PROVE_RAW_LOCK_NESTING with PROVE_LOCKING."
+drm-xe topic/xe-for-CI 2a3310be28182bbbe040fae6c8dfca24c1812c26
+	drm/xe/pvc: Add GuC firmware definition
+drm topic/drm-next-nouveau-r570 6cc6e08d4542473d79ea83d9123d9d35e9c01c92
+	drm/nouveau/kms: add support for GB20x
+drm topic/pci-vgaarb-rework 93d41424caf7569ab50092a922477e2a881232b4
+	PCI/VGA: pass a data pointer to be used in the decode callback (v2)
