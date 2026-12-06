@@ -695,6 +695,8 @@ static int relay_action_handler(struct xe_guc_relay *relay, u32 origin,
 		if (type == GUC_HXG_TYPE_REQUEST)
 			ret = xe_gt_sriov_pf_service_process_request(gt, origin, msg, len,
 								     response, size);
+		else if (type == GUC_HXG_TYPE_EVENT)
+			ret = xe_gt_sriov_pf_service_process_event(gt, origin, msg, len);
 		else
 			ret = -EOPNOTSUPP;
 	} else {

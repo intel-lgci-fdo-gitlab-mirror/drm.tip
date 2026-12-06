@@ -9,6 +9,7 @@
 #include <linux/list.h>
 #include <linux/mutex.h>
 #include <linux/types.h>
+#include <linux/workqueue.h>
 
 /**
  * struct xe_gt_sriov_pf_bad_page - VF-owned bad page tracked by the PF.
@@ -29,6 +30,8 @@ struct xe_gt_sriov_pf_bad_page {
 	u32 status;
 	/** @permanent: page was reported again and is permanently offlined */
 	bool permanent;
+	/** @notified: runtime notification to the VF was already attempted */
+	bool notified;
 };
 
 /**
@@ -39,6 +42,8 @@ struct xe_gt_sriov_pf_bad_pages {
 	struct mutex lock;
 	/** @list: list of &xe_gt_sriov_pf_bad_page */
 	struct list_head list;
+	/** @notify_worker: pushes new bad pages to the owning VFs */
+	struct work_struct notify_worker;
 };
 
 #endif

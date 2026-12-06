@@ -63,6 +63,8 @@ static void pf_fini_workers(struct xe_gt *gt)
 		/* release an rpm reference taken on the worker's behalf */
 		xe_pm_runtime_put(gt_to_xe(gt));
 	}
+
+	xe_gt_sriov_pf_bad_pages_stop(gt);
 }
 
 /**

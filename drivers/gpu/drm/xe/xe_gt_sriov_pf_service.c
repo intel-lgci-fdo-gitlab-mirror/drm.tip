@@ -12,6 +12,7 @@
 
 #include "xe_assert.h"
 #include "xe_mmio.h"
+#include "xe_gt_sriov_pf_bad_pages.h"
 #include "xe_gt_sriov_printk.h"
 #include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_service.h"
@@ -443,6 +444,41 @@ int xe_gt_sriov_pf_service_process_request(struct xe_gt *gt, u32 origin,
 		break;
 	case GUC_RELAY_ACTION_VF2PF_QUERY_BAD_PAGES:
 		ret = pf_process_bad_pages_query_msg(gt, origin, msg, msg_len, response, resp_size);
+		break;
+	default:
+		ret = -EOPNOTSUPP;
+		break;
+	}
+
+	return ret;
+}
+
+/**
+ * xe_gt_sriov_pf_service_process_event - Service GT level SR-IOV event message from the VF.
+ * @gt: the &xe_gt that provides the service
+ * @origin: VF number that sent the event
+ * @msg: event message
+ * @msg_len: length of the event message (in dwords)
+ *
+ * This function processes `Relay Message`_ event from the VF.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_service_process_event(struct xe_gt *gt, u32 origin,
+					 const u32 *msg, u32 msg_len)
+{
+	u32 action;
+	int ret;
+
+	xe_gt_assert(gt, msg_len >= GUC_HXG_MSG_MIN_LEN);
+	xe_gt_assert(gt, FIELD_GET(GUC_HXG_MSG_0_TYPE, msg[0]) == GUC_HXG_TYPE_EVENT);
+
+	action = FIELD_GET(GUC_HXG_EVENT_MSG_0_ACTION, msg[0]);
+	xe_gt_sriov_dbg_verbose(gt, "service event %#x from VF%u\n", action, origin);
+
+	switch (action) {
+	case GUC_RELAY_ACTION_VF2PF_PAGE_OFFLINE_DONE:
+		ret = xe_gt_sriov_pf_bad_pages_process_done(gt, origin, msg, msg_len);
 		break;
 	default:
 		ret = -EOPNOTSUPP;
