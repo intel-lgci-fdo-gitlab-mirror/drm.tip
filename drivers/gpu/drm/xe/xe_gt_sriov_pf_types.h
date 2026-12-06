@@ -8,6 +8,7 @@
 
 #include <linux/types.h>
 
+#include "xe_gt_sriov_pf_bad_pages_types.h"
 #include "xe_gt_sriov_pf_config_types.h"
 #include "xe_gt_sriov_pf_control_types.h"
 #include "xe_gt_sriov_pf_migration_types.h"
@@ -50,6 +51,7 @@ struct xe_gt_sriov_pf_workers {
  * @control: control data.
  * @policy: policy data.
  * @spare: PF-only provisioning configuration.
+ * @bad_pages: bad pages in VF LMEM tracked by the PF.
  * @vfs: metadata for all VFs.
  */
 struct xe_gt_sriov_pf {
@@ -58,6 +60,7 @@ struct xe_gt_sriov_pf {
 	struct xe_gt_sriov_pf_control control;
 	struct xe_gt_sriov_pf_policy policy;
 	struct xe_gt_sriov_spare_config spare;
+	struct xe_gt_sriov_pf_bad_pages bad_pages;
 	struct xe_gt_sriov_metadata *vfs;
 };
 

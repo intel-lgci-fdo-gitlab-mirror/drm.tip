@@ -16,6 +16,7 @@
 #include "xe_device.h"
 #include "xe_ggtt.h"
 #include "xe_gt.h"
+#include "xe_gt_sriov_pf_bad_pages.h"
 #include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_helpers.h"
 #include "xe_gt_sriov_pf_policy.h"
@@ -1945,6 +1946,28 @@ struct xe_bo *xe_gt_sriov_pf_config_get_lmem_obj(struct xe_gt *gt, unsigned int 
 	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
 
 	return xe_bo_get(pf_get_vf_config_lmem_obj(gt, vfid));
+}
+
+/**
+ * xe_gt_sriov_pf_config_query_lmem_bad_pages() - Get bad pages in VF's LMEM.
+ * @gt: the primary &xe_gt of the tile
+ * @vfid: the VF identifier (can't be PF)
+ * @start: index of the first requested entry
+ * @limit: maximum number of entries to copy
+ * @pfns: placeholder for VF-relative PFNs (0-based within the VF's LMEM)
+ * @remaining: placeholder for the number of entries left after this batch
+ *
+ * This function can only be called on PF.
+ *
+ * Return: number of copied entries or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_config_query_lmem_bad_pages(struct xe_gt *gt, unsigned int vfid,
+					       u32 start, u32 limit, u32 *pfns, u32 *remaining)
+{
+	xe_gt_assert(gt, vfid);
+	xe_gt_assert(gt, xe_gt_is_main_type(gt));
+
+	return xe_gt_sriov_pf_bad_pages_query(gt, vfid, start, limit, pfns, remaining);
 }
 
 static u64 pf_query_free_lmem(struct xe_gt *gt)

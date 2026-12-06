@@ -20,6 +20,7 @@
 #include "xe_configfs.h"
 #include "xe_device.h"
 #include "xe_exec_queue.h"
+#include "xe_gt_sriov_pf_bad_pages.h"
 #include "xe_lrc.h"
 #include "xe_mmio.h"
 #include "xe_pm.h"
@@ -863,6 +864,7 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 {
 	struct xe_ttm_vram_offline_resource *nentry;
 	struct xe_bo *pbo_to_put = NULL;
+	struct xe_bo *vf_pbo = NULL;
 	struct xe_bo *pbo = NULL;
 	struct gpu_buddy_block *block;
 	u64 size = PAGE_SIZE;
@@ -890,6 +892,13 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 
 		if (block) {
 			pbo = xe_ttm_vram_block_owner_get(xe, block);
+
+			/* VF LMEM is retired by the VF, PF never purges or reserves it */
+			if (pbo && xe_sriov_pf_bo_is_vf_lmem(xe, pbo)) {
+				kfree(nentry);
+				vf_pbo = pbo;
+				break;
+			}
 
 			/*
 			 * Critical kernel BO? Best-effort check without resv lock;
@@ -936,6 +945,12 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 	}
 
 	/* Deferred put outside lock to avoid recursive deadlock */
+	if (vf_pbo) {
+		ret = xe_sriov_pf_handle_vf_bad_page(xe, vf_pbo, addr);
+		xe_bo_put(vf_pbo);
+		return ret;
+	}
+
 	if (pbo_to_put) {
 		xe_bo_put(pbo_to_put);
 		/* Hint System controller driver for reset with -EIO  */

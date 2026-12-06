@@ -10,6 +10,7 @@
 
 #include "xe_gt.h"
 #include "xe_gt_sriov_pf.h"
+#include "xe_gt_sriov_pf_bad_pages.h"
 #include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_control.h"
 #include "xe_gt_sriov_pf_helpers.h"
@@ -85,6 +86,10 @@ int xe_gt_sriov_pf_init_early(struct xe_gt *gt)
 		return err;
 
 	err = xe_gt_sriov_pf_control_init(gt);
+	if (err)
+		return err;
+
+	err = xe_gt_sriov_pf_bad_pages_init(gt);
 	if (err)
 		return err;
 
