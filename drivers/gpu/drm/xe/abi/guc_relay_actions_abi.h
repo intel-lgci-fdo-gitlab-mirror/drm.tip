@@ -15,7 +15,7 @@
  * drivers must support. Currently this is version 1.0.
  *
  * The _`GUC_RELAY_VERSION_LATEST` defines latest VF/PF ABI version that
- * drivers may use. Currently this is version 1.0.
+ * drivers may use. Currently this is version 1.1.
  *
  * Some platforms may require different base VF/PF ABI version.
  * No supported VF/PF ABI version can be 0.0.
@@ -25,7 +25,7 @@
 #define GUC_RELAY_VERSION_BASE_MINOR			0
 
 #define GUC_RELAY_VERSION_LATEST_MAJOR			1
-#define GUC_RELAY_VERSION_LATEST_MINOR			0
+#define GUC_RELAY_VERSION_LATEST_MINOR			1
 
 /**
  * DOC: GuC Relay Actions
