@@ -1,0 +1,44 @@
+drm drm-fixes 292ac9b693fa0ccb541abb54c60a8507507ce364
+	Linux 7.4-rc6
+drm-misc drm-misc-fixes 55a36ac33a2cf0f64477c5d51d10a70b7a7e39df
+	drm/nouveau: fix 64-bit divisor truncation in DP SST calculation
+drm-rust drm-rust-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-intel drm-intel-fixes 5e42db3b6a25a91d8361af84705a835f710a9c64
+	drm/i915/cdclk: Fix 2 PPC hscale adjustment for min CDCLK
+drm-xe drm-xe-fixes 768b0a41fe043deeacca43848f141cb8eff5eaca
+	drm/xe/guc: Sanity check GuC-reported hwconfig table size
+drm-amdgpu drm-amdgpu-fixes e8d8f603c33aa045bf5636a49cea47818a9fe4df
+	drm/amdkfd: only fence and flush the devices whose queues got suspended
+drm drm-next 6f568dce1326c94bb3b024e244be53a463c97b1a
+	Merge tag 'drm-xe-next-2026-12-04' of https://gitlab.freedesktop.org/drm/xe/kernel into drm-next
+drm-misc drm-misc-next-fixes 9a96e169c9267af918d28fb291df948d83112807
+	drm/panthor: Move cache-flush after UPDATE(UNMAPPED)
+drm-rust drm-rust-next-fixes d511064b2e732b7152a542d589d07a4814c1b674
+	rust: drm: Remove unused flags argument from Registration::new()
+drm-intel drm-intel-next-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-xe drm-xe-next-fixes cee9395acd8043be0644b25c34bfa86623f2b935
+	Linux 7.3-rc1
+drm-amdgpu drm-amdgpu-next-fixes fbb201890156e04b062c4488d1b500de52367684
+	drm/amd/display: refresh cached HDMI FreeSync state
+drm-misc drm-misc-next 1ee57fea38132dcdfdebea4cf29399a910380e3c
+	drm: fix typos in comments
+drm-rust drm-rust-next 113a13cae8c3e8edc0af77df39aa473aef936cf8
+	gpu: nova-core: mm: move TLB register access behind the mutex
+drm-intel drm-intel-next 871adfa1732ccff4a9b126f1e839000596194b10
+	drm/i915/global_state: Remove the obj_state->state footgun
+drm-intel drm-intel-gt-next 71c055728b729a412e71d38daad6e1baf4739d7e
+	drm/i915/selftests: take error_mutex in stolen reset test
+drm-xe drm-xe-next 56925d330c59897ce5b2e17d1b958f6dcedd4e23
+	drm/xe/cri: Drop force_probe requirement
+drm-amdgpu drm-amdgpu-next 43ddf7887581fc59f762454741f2c69177f763a3
+	drm/amdgpu: Add pci_domain to struct kfd_dbg_device_info_entry
+drm-intel topic/core-for-CI 9fa2f96677178cdbfe83b7fc714c081312f482bf
+	Revert "lockdep: Enable PROVE_RAW_LOCK_NESTING with PROVE_LOCKING."
+drm-xe topic/xe-for-CI 2a3310be28182bbbe040fae6c8dfca24c1812c26
+	drm/xe/pvc: Add GuC firmware definition
+drm topic/drm-next-nouveau-r570 6cc6e08d4542473d79ea83d9123d9d35e9c01c92
+	drm/nouveau/kms: add support for GB20x
+drm topic/pci-vgaarb-rework 93d41424caf7569ab50092a922477e2a881232b4
+	PCI/VGA: pass a data pointer to be used in the decode callback (v2)
