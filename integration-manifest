@@ -1,0 +1,44 @@
+drm drm-fixes 292ac9b693fa0ccb541abb54c60a8507507ce364
+	Linux 7.4-rc6
+drm-misc drm-misc-fixes 683dab0ca8a4487def33a7689da77f5eed51fca8
+	drm/stm: ltdc: create blend mode property
+drm-rust drm-rust-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-intel drm-intel-fixes 9090dc915f4ce7fb531a305c823749d86f1dd329
+	drm/i915/alpm: Fix tCDS multiplier in AUX-less wake time
+drm-xe drm-xe-fixes 768b0a41fe043deeacca43848f141cb8eff5eaca
+	drm/xe/guc: Sanity check GuC-reported hwconfig table size
+drm-amdgpu drm-amdgpu-fixes e8d8f603c33aa045bf5636a49cea47818a9fe4df
+	drm/amdkfd: only fence and flush the devices whose queues got suspended
+drm drm-next 6f568dce1326c94bb3b024e244be53a463c97b1a
+	Merge tag 'drm-xe-next-2026-12-04' of https://gitlab.freedesktop.org/drm/xe/kernel into drm-next
+drm-misc drm-misc-next-fixes 9a96e169c9267af918d28fb291df948d83112807
+	drm/panthor: Move cache-flush after UPDATE(UNMAPPED)
+drm-rust drm-rust-next-fixes d511064b2e732b7152a542d589d07a4814c1b674
+	rust: drm: Remove unused flags argument from Registration::new()
+drm-intel drm-intel-next-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-xe drm-xe-next-fixes cee9395acd8043be0644b25c34bfa86623f2b935
+	Linux 7.3-rc1
+drm-amdgpu drm-amdgpu-next-fixes fbb201890156e04b062c4488d1b500de52367684
+	drm/amd/display: refresh cached HDMI FreeSync state
+drm-misc drm-misc-next 215a33db83473a5e9826301b7648084d1568092d
+	accel/ivpu: Shorten bo_list_lock hold time in BO free
+drm-rust drm-rust-next 113a13cae8c3e8edc0af77df39aa473aef936cf8
+	gpu: nova-core: mm: move TLB register access behind the mutex
+drm-intel drm-intel-next 095fc8f2348178cd9191d3e6ad7650f96745083b
+	drm/i915/display: Select AUX path before power-up
+drm-intel drm-intel-gt-next 71c055728b729a412e71d38daad6e1baf4739d7e
+	drm/i915/selftests: take error_mutex in stolen reset test
+drm-xe drm-xe-next 56925d330c59897ce5b2e17d1b958f6dcedd4e23
+	drm/xe/cri: Drop force_probe requirement
+drm-amdgpu drm-amdgpu-next 43ddf7887581fc59f762454741f2c69177f763a3
+	drm/amdgpu: Add pci_domain to struct kfd_dbg_device_info_entry
+drm-intel topic/core-for-CI 94e077045a3b724e08614a2b462a4f9dd17e5b0b
+	ALSA: hda: intel: Remove unused free_on_error from azx_probe_continue()
+drm-xe topic/xe-for-CI 2a3310be28182bbbe040fae6c8dfca24c1812c26
+	drm/xe/pvc: Add GuC firmware definition
+drm topic/drm-next-nouveau-r570 6cc6e08d4542473d79ea83d9123d9d35e9c01c92
+	drm/nouveau/kms: add support for GB20x
+drm topic/pci-vgaarb-rework 93d41424caf7569ab50092a922477e2a881232b4
+	PCI/VGA: pass a data pointer to be used in the decode callback (v2)
