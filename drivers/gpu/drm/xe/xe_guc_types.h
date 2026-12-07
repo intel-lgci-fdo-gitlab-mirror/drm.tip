@@ -86,6 +86,13 @@ struct xe_guc {
 		/** @submission_state.stopped: submissions are stopped */
 		atomic_t stopped;
 		/**
+		 * @submission_state.stopped_lock: serializes changes of @stopped with
+		 * @stopped_since, so that readers see a matching pair
+		 */
+		spinlock_t stopped_lock;
+		/** @submission_state.stopped_since: jiffies when @stopped was set */
+		unsigned long stopped_since;
+		/**
 		 * @submission_state.reset_blocked: reset attempts are blocked;
 		 * blocking reset in order to delay it may be required if running
 		 * an operation which is sensitive to resets.

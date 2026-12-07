@@ -319,6 +319,8 @@ int xe_guc_submit_init(struct xe_guc *guc)
 	if (err)
 		return err;
 
+	spin_lock_init(&guc->submission_state.stopped_lock);
+
 	err = guc_id_mgr_init(guc);
 	if (err)
 		return err;
@@ -2473,10 +2475,25 @@ static bool __guc_exec_queue_resume(struct xe_exec_queue *q)
 	xe_gt_assert(guc_to_gt(guc), ge->suspend_count > 0);
 	last = (--ge->suspend_count == 0);
 	if (last) {
-		bool added = guc_exec_queue_try_add_msg(q, msg, RESUME);
+		struct xe_sched_msg *smsg = ge->static_msgs + STATIC_MSG_SUSPEND;
 
-		/* slot must be free at 1->0 */
-		xe_gt_assert(guc_to_gt(guc), added);
+		/*
+		 * A GT reset can leave an earlier RESUME and this cycle's SUSPEND
+		 * queued. A second RESUME would not fit and the SUSPEND would run
+		 * last, so cancel the SUSPEND that never ran instead.
+		 */
+		if (!list_empty(&msg->link) && !list_empty(&smsg->link)) {
+			list_del_init(&smsg->link);
+			if (smsg->opcode & MSG_PM_REF)
+				xe_pm_runtime_put(guc_to_xe(guc));
+			WRITE_ONCE(ge->suspend_pending, false);
+			suspend_wait_wake(q);
+		} else {
+			bool added = guc_exec_queue_try_add_msg(q, msg, RESUME);
+
+			/* slot must be free at 1->0 */
+			xe_gt_assert(guc_to_gt(guc), added);
+		}
 	}
 	xe_sched_msg_unlock(sched);
 
@@ -2558,10 +2575,80 @@ static void guc_exec_queue_suspend_timeout_ban(struct xe_exec_queue *q)
 }
 
 /*
+ * A kill does not clear suspend_pending, the queue may still be running on the
+ * hardware, so exec_queue_killed() is what ends the wait in that case and the
+ * queue is torn down asynchronously.
+ */
+#define WAIT_DONE \
+	(!READ_ONCE(q->guc->suspend_pending) || exec_queue_killed(q))
+#define WAIT_COND (WAIT_DONE || xe_guc_read_stopped(guc))
+
+/*
+ * A banned or wedged queue is being torn down and resume() tolerates it with a
+ * pending suspend, so the blocking wait need not sit on it either.
+ */
+#define WAIT_DONE_BLOCKING \
+	(WAIT_DONE || exec_queue_banned(q) || exec_queue_wedged(q))
+
+/* Longest a blocking suspend wait sits out a GuC stopped for a reset. */
+#define GUC_SUSPEND_STOPPED_MAX	(HZ * 30)
+
+/*
+ * Blocking wait that rides out GT resets. A SUSPEND queued while GuC submission
+ * is stopped cannot run, so a stop must not count as completion, and the time
+ * spent stopped is not charged against @timeout. Returns 0, so that the caller
+ * bans @q, if the device is wedged or the GuC has been stopped for
+ * GUC_SUSPEND_STOPPED_MAX since the reset began; that limit is per reset, not
+ * per queue.
+ */
+static long guc_exec_queue_wait_suspend_unstopped(struct xe_exec_queue *q,
+						  long timeout)
+{
+	struct xe_guc *guc = exec_queue_to_guc(q);
+	struct xe_device *xe = guc_to_xe(guc);
+	wait_queue_head_t *wq = IS_SRIOV_VF(xe) ? &guc->ct.wq : &q->guc->suspend_wait;
+	long slice, ret;
+
+	while (timeout > 0) {
+		unsigned long flags, since = 0;
+		long left = 0;
+		bool stopped;
+
+		/* Don't ban a queue that is already done or being torn down. */
+		if (WAIT_DONE_BLOCKING)
+			return 1;
+
+		spin_lock_irqsave(&guc->submission_state.stopped_lock, flags);
+		stopped = xe_guc_read_stopped(guc);
+		if (stopped)
+			since = guc->submission_state.stopped_since;
+		spin_unlock_irqrestore(&guc->submission_state.stopped_lock, flags);
+
+		slice = min_t(long, timeout, HZ / 4);
+		if (stopped) {
+			left = (long)(since + GUC_SUSPEND_STOPPED_MAX - jiffies);
+			if (xe_wedged(xe) || left <= 0)
+				return 0;
+			slice = min_t(long, slice, left);
+		}
+
+		ret = wait_event_timeout(*wq, WAIT_DONE_BLOCKING, slice);
+		if (ret)
+			return ret;
+
+		if (!stopped)
+			timeout -= slice;
+	}
+
+	return 0;
+}
+
+/*
  * Wait for @q's own suspend to complete: suspend_pending cleared, or the queue
- * killed / GuC stopped. With @blocking, wait uninterruptibly and do not handle
- * VF recovery (for callers that must complete on behalf of a possibly
- * cross-process queue); otherwise wait interruptibly.
+ * killed / GuC stopped. With @blocking, wait uninterruptibly, do not handle VF
+ * recovery (for callers that must complete on behalf of a possibly
+ * cross-process queue) and do not treat a GuC stop as completion, see
+ * guc_exec_queue_wait_suspend_unstopped(). Otherwise wait interruptibly.
  *
  * Returns 0 on completion or -ETIME on timeout. Interruptible waits may also
  * return -EAGAIN (VF recovery in progress, retry) or -ERESTARTSYS (aborted by a
@@ -2587,22 +2674,9 @@ static int guc_exec_queue_wait_suspend_done(struct xe_exec_queue *q, bool blocki
 	if (q->vm)
 		timeout += msecs_to_jiffies(q->vm->preempt.min_run_period_ms);
 
-	/*
-	 * A kill does not clear suspend_pending, the queue may still be running
-	 * on the hardware, so exec_queue_killed() is what ends the wait in that
-	 * case and the queue is torn down asynchronously.
-	 */
-#define WAIT_COND \
-	(!READ_ONCE(q->guc->suspend_pending) ||	exec_queue_killed(q) || \
-	 xe_guc_read_stopped(guc))
-
 retry:
 	if (blocking) {
-		if (IS_SRIOV_VF(xe))
-			ret = wait_event_timeout(guc->ct.wq, WAIT_COND, timeout);
-		else
-			ret = wait_event_timeout(q->guc->suspend_wait, WAIT_COND,
-						 timeout);
+		ret = guc_exec_queue_wait_suspend_unstopped(q, timeout);
 	} else if (IS_SRIOV_VF(xe)) {
 		ret = wait_event_interruptible_timeout(guc->ct.wq, WAIT_COND ||
 						       vf_recovery(guc), timeout);
@@ -2621,6 +2695,8 @@ retry:
 		goto retry;
 
 #undef WAIT_COND
+#undef WAIT_DONE
+#undef WAIT_DONE_BLOCKING
 
 	return ret < 0 ? ret : 0;
 }
@@ -2675,7 +2751,8 @@ static int guc_exec_queue_suspend_wait(struct xe_exec_queue *q)
  * process (e.g. cleanup/undo paths). An interruptible wait could return
  * -ERESTARTSYS if the calling task is signalled, leaving that queue suspended
  * forever (cross-process DoS). VF recovery is deliberately not handled (no
- * -EAGAIN) since a blocking caller cannot retry.
+ * -EAGAIN) since a blocking caller cannot retry. It also keeps waiting while
+ * the GuC is stopped, as the suspend has not run yet.
  */
 static int guc_exec_queue_suspend_wait_blocking(struct xe_exec_queue *q)
 {
@@ -2843,6 +2920,7 @@ static void guc_exec_queue_stop(struct xe_guc *guc, struct xe_exec_queue *q)
 
 static int guc_submit_reset_prepare(struct xe_guc *guc)
 {
+	unsigned long flags;
 	int ret;
 
 	/*
@@ -2852,7 +2930,11 @@ static int guc_submit_reset_prepare(struct xe_guc *guc)
 	 * Atomic is not ideal, but it works to prevent against concurrent reset
 	 * and releasing any TDRs waiting on guc->submission_state.stopped.
 	 */
+	spin_lock_irqsave(&guc->submission_state.stopped_lock, flags);
 	ret = atomic_fetch_or(1, &guc->submission_state.stopped);
+	if (!ret)
+		guc->submission_state.stopped_since = jiffies;
+	spin_unlock_irqrestore(&guc->submission_state.stopped_lock, flags);
 	smp_wmb();
 	wake_up_all(&guc->ct.wq);
 
@@ -3167,12 +3249,14 @@ static void guc_exec_queue_start(struct xe_exec_queue *q)
 int xe_guc_submit_start(struct xe_guc *guc)
 {
 	struct xe_exec_queue *q;
-	unsigned long index;
+	unsigned long index, flags;
 
 	xe_gt_assert(guc_to_gt(guc), xe_guc_read_stopped(guc) == 1);
 
 	mutex_lock(&guc->submission_state.lock);
+	spin_lock_irqsave(&guc->submission_state.stopped_lock, flags);
 	atomic_dec(&guc->submission_state.stopped);
+	spin_unlock_irqrestore(&guc->submission_state.stopped_lock, flags);
 	xa_for_each(&guc->submission_state.exec_queue_lookup, index, q) {
 		/* Prevent redundant attempts to start parallel queues */
 		if (q->guc->id != index)
