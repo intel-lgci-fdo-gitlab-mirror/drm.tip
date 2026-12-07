@@ -2561,7 +2561,9 @@ static void guc_exec_queue_suspend_timeout_ban(struct xe_exec_queue *q)
  * Wait for @q's own suspend to complete: suspend_pending cleared, or the queue
  * killed / GuC stopped. With @blocking, wait uninterruptibly and do not handle
  * VF recovery (for callers that must complete on behalf of a possibly
- * cross-process queue); otherwise wait interruptibly.
+ * cross-process queue), and on bare metal do not treat a GuC stop as
+ * completion: a SUSPEND queued while stopped has not run, so the caller could
+ * not resume() yet. Otherwise wait interruptibly.
  *
  * Returns 0 on completion or -ETIME on timeout. Interruptible waits may also
  * return -EAGAIN (VF recovery in progress, retry) or -ERESTARTSYS (aborted by a
@@ -2592,16 +2594,16 @@ static int guc_exec_queue_wait_suspend_done(struct xe_exec_queue *q, bool blocki
 	 * on the hardware, so exec_queue_killed() is what ends the wait in that
 	 * case and the queue is torn down asynchronously.
 	 */
-#define WAIT_COND \
-	(!READ_ONCE(q->guc->suspend_pending) ||	exec_queue_killed(q) || \
-	 xe_guc_read_stopped(guc))
+#define WAIT_DONE \
+	(!READ_ONCE(q->guc->suspend_pending) ||	exec_queue_killed(q))
+#define WAIT_COND (WAIT_DONE || xe_guc_read_stopped(guc))
 
 retry:
 	if (blocking) {
 		if (IS_SRIOV_VF(xe))
 			ret = wait_event_timeout(guc->ct.wq, WAIT_COND, timeout);
 		else
-			ret = wait_event_timeout(q->guc->suspend_wait, WAIT_COND,
+			ret = wait_event_timeout(q->guc->suspend_wait, WAIT_DONE,
 						 timeout);
 	} else if (IS_SRIOV_VF(xe)) {
 		ret = wait_event_interruptible_timeout(guc->ct.wq, WAIT_COND ||
@@ -2614,6 +2616,10 @@ retry:
 	if (!blocking && vf_recovery(guc) && !xe_wedged(xe))
 		return -EAGAIN;
 
+	/* A GT reset in progress is not a suspend failure, keep waiting. */
+	if (!ret && blocking && !IS_SRIOV_VF(xe) && xe_guc_read_stopped(guc))
+		goto retry;
+
 	if (!ret)
 		return -ETIME;
 	else if (!blocking && IS_SRIOV_VF(xe) && !WAIT_COND)
@@ -2621,6 +2627,7 @@ retry:
 		goto retry;
 
 #undef WAIT_COND
+#undef WAIT_DONE
 
 	return ret < 0 ? ret : 0;
 }
@@ -2675,7 +2682,8 @@ static int guc_exec_queue_suspend_wait(struct xe_exec_queue *q)
  * process (e.g. cleanup/undo paths). An interruptible wait could return
  * -ERESTARTSYS if the calling task is signalled, leaving that queue suspended
  * forever (cross-process DoS). VF recovery is deliberately not handled (no
- * -EAGAIN) since a blocking caller cannot retry.
+ * -EAGAIN) since a blocking caller cannot retry. On bare metal it also keeps
+ * waiting while the GuC is stopped, as the suspend has not run yet.
  */
 static int guc_exec_queue_suspend_wait_blocking(struct xe_exec_queue *q)
 {
