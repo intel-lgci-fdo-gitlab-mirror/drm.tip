@@ -2309,6 +2309,14 @@ void i915_vma_make_purgeable(struct i915_vma *vma)
 
 void i915_vma_module_exit(void)
 {
+	/*
+	 * i915_vma_free() releases the vma from an RCU callback, which may
+	 * still be pending when we get here.  kmem_cache_destroy() only knows
+	 * about kvfree_rcu() and about SLAB_TYPESAFE_BY_RCU slabs, so it would
+	 * free the cache while the callback still has to release the vma into
+	 * it.  Wait for the pending callbacks to complete first.
+	 */
+	rcu_barrier();
 	kmem_cache_destroy(slab_vmas);
 }
 
