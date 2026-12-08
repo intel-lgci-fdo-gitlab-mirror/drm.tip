@@ -1601,6 +1601,81 @@ static void complete_signaling(struct drm_device *dev,
 	kfree(fence_state);
 }
 
+/*
+ * Whether userspace asked for anything on @plane that differs from what is
+ * currently committed, i.e. any property value or a new in-fence.
+ */
+static bool plane_state_changed(struct drm_plane *plane,
+				const struct drm_plane_state *old_state,
+				const struct drm_plane_state *new_state)
+{
+	struct drm_mode_object *obj = &plane->base;
+	int i;
+
+	if (old_state->fence != new_state->fence)
+		return true;
+
+	for (i = 0; i < obj->properties->count; i++) {
+		struct drm_property *prop = obj->properties->properties[i];
+		u64 old_val, new_val;
+
+		/* Can't be changed, and has no state to compare (e.g. "type") */
+		if (prop->flags & DRM_MODE_PROP_IMMUTABLE)
+			continue;
+
+		if (drm_atomic_plane_get_property(plane, old_state, prop, &old_val) ||
+		    drm_atomic_plane_get_property(plane, new_state, prop, &new_val))
+			return true;
+
+		if (old_val != new_val)
+			return true;
+	}
+
+	return false;
+}
+
+/*
+ * An async flip commit can only change the fb of the plane(s) taking part in
+ * the flip. Userspace may still list the other planes with their current
+ * values, which are no-ops, so drop those states.
+ */
+static void drop_unchanged_planes_for_async_flip(struct drm_atomic_commit *state)
+{
+	struct drm_plane *plane;
+	struct drm_plane_state *old_plane_state, *new_plane_state;
+	bool fb_changed = false;
+	int i;
+
+	for_each_oldnew_plane_in_state(state, plane, old_plane_state,
+				       new_plane_state, i) {
+		if (old_plane_state->fb != new_plane_state->fb) {
+			fb_changed = true;
+			break;
+		}
+	}
+
+	if (!fb_changed)
+		return;
+
+	for_each_oldnew_plane_in_state(state, plane, old_plane_state,
+				       new_plane_state, i) {
+		int idx = drm_plane_index(plane);
+
+		if (plane_state_changed(plane, old_plane_state, new_plane_state))
+			continue;
+
+		drm_dbg_atomic(state->dev,
+			       "[PLANE:%d:%s] unchanged, dropped from async flip\n",
+			       plane->base.id, plane->name);
+
+		plane->funcs->atomic_destroy_state(plane, state->planes[idx].state_to_destroy);
+		state->planes[idx].ptr = NULL;
+		state->planes[idx].state_to_destroy = NULL;
+		state->planes[idx].old_state = NULL;
+		state->planes[idx].new_state = NULL;
+	}
+}
+
 static void
 set_async_flip(struct drm_atomic_commit *state)
 {
@@ -1764,8 +1839,10 @@ retry:
 	if (ret)
 		goto out;
 
-	if (arg->flags & DRM_MODE_PAGE_FLIP_ASYNC)
+	if (arg->flags & DRM_MODE_PAGE_FLIP_ASYNC) {
+		drop_unchanged_planes_for_async_flip(state);
 		set_async_flip(state);
+	}
 
 	if (arg->flags & DRM_MODE_ATOMIC_TEST_ONLY) {
 		ret = drm_atomic_check_only(state);
