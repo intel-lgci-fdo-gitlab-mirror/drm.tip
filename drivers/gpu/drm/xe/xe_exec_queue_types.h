@@ -337,6 +337,10 @@ struct xe_exec_queue_ops {
 	 * different process than the caller: a signal to the caller must not
 	 * abandon the wait, which would leave the other process's queue
 	 * suspended forever (cross-process DoS). A timeout bans like suspend_wait.
+	 * Unlike @suspend_wait it does not return early while the GuC is stopped
+	 * for a GT reset, as the suspend has not run yet in that case. The wait
+	 * gives up, banning the queue, if the device is wedged or the GuC stays
+	 * stopped for too long, and returns once the queue is banned or wedged.
 	 */
 	int (*suspend_wait_blocking)(struct xe_exec_queue *q);
 	/**
