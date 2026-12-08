@@ -128,6 +128,16 @@ static void xe_nvm_fini(void *arg)
 	xe->nvm = NULL;
 }
 
+/**
+ * xe_nvm_flr_prepare() - Remove the nvm aux device before FLR
+ * @xe: xe device instance
+ */
+void xe_nvm_flr_prepare(struct xe_device *xe)
+{
+	if (xe->nvm)
+		devm_release_action(xe->drm.dev, xe_nvm_fini, xe);
+}
+
 int xe_nvm_init(struct xe_device *xe)
 {
 	struct pci_dev *pdev = to_pci_dev(xe->drm.dev);

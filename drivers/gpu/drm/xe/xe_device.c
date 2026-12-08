@@ -1419,6 +1419,17 @@ void xe_device_exit(void)
 	}
 }
 
+/* Prepare auxiliary devices for FLR */
+static void aux_devices_flr_prepare(struct xe_device *xe)
+{
+	xe_nvm_flr_prepare(xe);
+}
+
+static void aux_devices_flr_done(struct xe_device *xe)
+{
+	xe_nvm_init(xe);
+}
+
 /**
  * xe_device_suspend() - Common helper for system suspend and FLR prepare
  * @xe: xe device instance
@@ -1432,6 +1443,9 @@ int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 	struct xe_gt *gt;
 	u8 id;
 	int err;
+
+	if (flr)
+		aux_devices_flr_prepare(xe);
 
 	err = xe_pxp_pm_suspend(xe->pxp);
 	if (err)
@@ -1579,6 +1593,9 @@ int xe_device_resume(struct xe_device *xe, bool flr)
 
 	xe_late_bind_pm_resume(&xe->late_bind);
 	xe_hwmon_resume(xe, false);
+
+	if (flr)
+		aux_devices_flr_done(xe);
 
 	return 0;
 }
