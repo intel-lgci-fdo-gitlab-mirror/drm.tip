@@ -352,6 +352,9 @@ static struct i915_vma *__xe_pin_fb_vma(struct drm_gem_object *obj, bool is_dpt,
 		else
 			ret = xe_bo_validate(bo, NULL, true, &exec);
 		drm_exec_retry_on_contention(&exec);
+		/* Scanout is not coherent with CPU caches. */
+		if (!ret)
+			ret = xe_bo_noncoh_get(bo, true);
 		xe_validation_retry_on_oom(&ctx, &ret);
 		if (!ret)
 			xe_bo_pin_account(bo);
@@ -371,6 +374,7 @@ static struct i915_vma *__xe_pin_fb_vma(struct drm_gem_object *obj, bool is_dpt,
 
 err_unpin:
 	ttm_bo_reserve(&bo->ttm, false, false, NULL);
+	xe_bo_noncoh_put(bo);
 	xe_bo_unpin_account(bo);
 	ttm_bo_unreserve(&bo->ttm);
 err:
@@ -391,6 +395,7 @@ static void __xe_unpin_fb_vma(struct i915_vma *vma)
 		xe_ggtt_node_remove(vma->node, false);
 
 	ttm_bo_reserve(&vma->bo->ttm, false, false, NULL);
+	xe_bo_noncoh_put(vma->bo);
 	xe_bo_unpin_account(vma->bo);
 	ttm_bo_unreserve(&vma->bo->ttm);
 	kfree(vma);

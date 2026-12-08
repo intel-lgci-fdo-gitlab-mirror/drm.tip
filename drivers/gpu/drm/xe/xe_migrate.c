@@ -586,10 +586,15 @@ static void xe_migrate_prepare_vm(struct xe_tile *tile, struct xe_migrate *m,
 	m->large_page_copy_pdes = map_ofs + XE_PAGE_SIZE * level +
 		NUM_PT_SLOTS * 8;
 
-	/* Set up a 1GiB NULL mapping at 255GiB offset. */
+	/*
+	 * Set up a 1GiB NULL mapping at 255GiB offset. Use an uncached PAT so
+	 * that writes discarded by the NULL PTE never allocate cache lines.
+	 */
 	level = 2;
 	xe_map_wr(xe, &bo->vmap, map_ofs + XE_PAGE_SIZE * level + 255 * 8, u64,
-		  vm->pt_ops->pte_encode_addr(xe, 0, pat_index, level, IS_DGFX(xe), 0)
+		  vm->pt_ops->pte_encode_addr(xe, 0,
+					      xe_cache_pat_idx(xe, XE_CACHE_NONE),
+					      level, IS_DGFX(xe), 0)
 		  | XE_PTE_NULL);
 	m->cleared_mem_ofs = (255ULL << xe_pt_shift(level));
 
@@ -1066,25 +1071,17 @@ static u32 pte_update_size(struct xe_migrate *m,
 	return cmds;
 }
 
-static void emit_pte(struct xe_migrate *m,
-		     struct xe_bb *bb, u32 at_pt,
-		     bool is_vram, bool is_comp_pte,
-		     struct xe_res_cursor *cur,
-		     u32 size, struct ttm_resource *res)
+static void __emit_pte(struct xe_migrate *m,
+		       struct xe_bb *bb, u32 at_pt,
+		       bool is_vram, u16 pat_index,
+		       struct xe_res_cursor *cur,
+		       u32 size, struct ttm_resource *res)
 {
 	struct xe_device *xe = tile_to_xe(m->tile);
 	struct xe_vm *vm = m->q->vm;
-	struct xe_bo *bo = ttm_to_xe_bo(res->bo);
-	enum ttm_caching caching = ttm_cached;
-	u16 pat_index;
 	u32 ptes;
 	u64 ofs = (u64)at_pt * XE_PAGE_SIZE;
 	u64 cur_ofs;
-
-	if (!is_vram && bo->ttm.ttm)
-		caching = bo->ttm.ttm->caching;
-
-	pat_index = xe_migrate_pat_index(xe, caching, is_comp_pte);
 
 	ptes = DIV_ROUND_UP(size, XE_PAGE_SIZE);
 
@@ -1125,6 +1122,23 @@ static void emit_pte(struct xe_migrate *m,
 			cur_ofs += 8;
 		}
 	}
+}
+
+static void emit_pte(struct xe_migrate *m,
+		     struct xe_bb *bb, u32 at_pt,
+		     bool is_vram, bool is_comp_pte,
+		     struct xe_res_cursor *cur,
+		     u32 size, struct ttm_resource *res)
+{
+	struct xe_bo *bo = ttm_to_xe_bo(res->bo);
+	enum ttm_caching caching = ttm_cached;
+
+	if (!is_vram && bo->ttm.ttm)
+		caching = bo->ttm.ttm->caching;
+
+	__emit_pte(m, bb, at_pt, is_vram,
+		   xe_migrate_pat_index(tile_to_xe(m->tile), caching, is_comp_pte),
+		   cur, size, res);
 }
 
 #define EMIT_COPY_CCS_DW 5
@@ -2200,6 +2214,145 @@ err_sync:
 
 	if (clear_ccs)
 		bo->ccs_cleared = true;
+
+	return fence;
+}
+
+/**
+ * xe_migrate_clflush() - Flush CPU caches for a system memory resource.
+ * @m: The migration context.
+ * @bo: The buffer object @res is currently bound to.
+ * @res: The system memory (%XE_PL_TT) TTM resource to flush.
+ * @intr: Whether to perform any wait interruptibly.
+ *
+ * Use the copy engine to read the full contents of @res through an uncached,
+ * 1-way coherent PAT, which snoops and flushes any dirty CPU cache lines
+ * to memory. The data read is written to the migrate VM's 1GiB uncached NULL
+ * mapping, so all writes are discarded.
+ *
+ * The flush depends on the %DMA_RESV_USAGE_KERNEL fences of @bo's
+ * reservation object, and the resulting fence is added to it with
+ * %DMA_RESV_USAGE_KERNEL. The caller must hold @bo's reservation lock.
+ *
+ * This is only needed, and only supported, on integrated devices. On discrete
+ * devices system memory accesses are implicitly coherent with the CPU.
+ *
+ * Return: Pointer to a dma_fence representing the last flush batch, or
+ * an error pointer on failure. -EOPNOTSUPP is returned on discrete devices
+ * and if the device lacks an uncached 1-way coherent PAT. If there is a
+ * failure, any flush operation started by the function call has been synced.
+ */
+struct dma_fence *xe_migrate_clflush(struct xe_migrate *m,
+				     struct xe_bo *bo,
+				     struct ttm_resource *res,
+				     bool intr)
+{
+	struct xe_gt *gt = m->tile->primary_gt;
+	struct xe_device *xe = gt_to_xe(gt);
+	struct dma_resv *resv = bo->ttm.base.resv;
+	struct dma_fence *fence = NULL;
+	u64 size = xe_bo_size(bo);
+	struct xe_res_cursor src_it;
+	u16 pat_index;
+	int err;
+
+	dma_resv_assert_held(resv);
+
+	if (IS_DGFX(xe) || xe->pat.idx[XE_CACHE_NONE_COH_1WAY] == XE_PAT_INVALID_IDX)
+		return ERR_PTR(-EOPNOTSUPP);
+
+	if (res->mem_type != XE_PL_TT || !xe_bo_sg(bo))
+		return ERR_PTR(-EINVAL);
+
+	pat_index = xe_cache_pat_idx(xe, XE_CACHE_NONE_COH_1WAY);
+
+	/* Reserve up front so that adding the final fence can't fail. */
+	err = dma_resv_reserve_fences(resv, 1);
+	if (err)
+		return ERR_PTR(err);
+
+	xe_res_first_sg(xe_bo_sg(bo), 0, size, &src_it);
+
+	while (size) {
+		u64 src_L0_ofs;
+		u32 src_L0_pt;
+		u64 src_L0;
+		struct xe_sched_job *job;
+		struct xe_bb *bb;
+		u32 batch_size, update_idx;
+
+		bool usm = xe->info.has_usm;
+		u32 avail_pts = max_mem_transfer_per_pass(xe) / LEVEL0_PAGE_TABLE_ENCODE_SIZE;
+
+		src_L0 = xe_migrate_res_sizes(m, &src_it);
+		batch_size = 1 +
+			pte_update_size(m, 0, res, &src_it, &src_L0,
+					&src_L0_ofs, &src_L0_pt,
+					emit_copy_cmd_len(xe), 0, avail_pts);
+
+		/* The destination must stay within the 1GiB NULL mapping. */
+		xe_gt_assert(gt, src_L0 <= SZ_1G);
+
+		bb = __xe_bb_new(gt, batch_size, usm, !fence && intr);
+		if (IS_ERR(bb)) {
+			err = PTR_ERR(bb);
+			goto err_sync;
+		}
+
+		__emit_pte(m, bb, src_L0_pt, false, pat_index, &src_it, src_L0, res);
+
+		bb->cs[bb->len++] = MI_BATCH_BUFFER_END;
+		update_idx = bb->len;
+
+		/*
+		 * The MEM_COPY pitch can't be zero, so write linearly into
+		 * the NULL mapping instead. It covers any single pass.
+		 */
+		emit_copy(gt, bb, src_L0_ofs, m->cleared_mem_ofs, src_L0,
+			  XE_PAGE_SIZE);
+
+		job = xe_bb_create_migration_job(m->q, bb,
+						 xe_migrate_batch_base(m, usm),
+						 update_idx);
+		if (IS_ERR(job)) {
+			err = PTR_ERR(job);
+			goto err;
+		}
+
+		xe_sched_job_add_migrate_flush(job, MI_INVALIDATE_TLB);
+		if (!fence) {
+			err = xe_sched_job_add_deps(job, resv,
+						    DMA_RESV_USAGE_KERNEL);
+			if (err)
+				goto err_job;
+		}
+
+		mutex_lock(&m->job_mutex);
+		dma_fence_put(fence);
+		fence = xe_migrate_job_push(m, job);
+
+		xe_migrate_fence_set(m, fence);
+
+		mutex_unlock(&m->job_mutex);
+
+		xe_bb_free(bb, fence);
+		size -= src_L0;
+		continue;
+
+err_job:
+		xe_sched_job_put(job);
+err:
+		xe_bb_free(bb, NULL);
+err_sync:
+		if (fence) {
+			dma_fence_wait(fence, false);
+			dma_fence_put(fence);
+		}
+
+		return ERR_PTR(err);
+	}
+
+	dma_resv_add_fence(resv, fence, DMA_RESV_USAGE_KERNEL);
 
 	return fence;
 }

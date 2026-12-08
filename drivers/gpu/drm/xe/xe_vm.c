@@ -1177,6 +1177,18 @@ void xe_vma_mem_attr_copy(struct xe_vma_mem_attr *to, struct xe_vma_mem_attr *fr
 		drm_pagemap_get(to->preferred_loc.dpagemap);
 }
 
+/**
+ * xe_vma_is_noncoherent() - Whether a VMA maps with a non-coherent PAT
+ * @vma: The VMA.
+ *
+ * Return: true if @vma's PAT index has no CPU cache coherency.
+ */
+bool xe_vma_is_noncoherent(struct xe_vma *vma)
+{
+	return xe_pat_index_get_coh_mode(xe_vma_vm(vma)->xe,
+					 vma->attr.pat_index) == XE_COH_NONE;
+}
+
 static struct xe_vma *xe_vma_create(struct xe_vm *vm,
 				    struct xe_bo *bo,
 				    u64 bo_offset_or_userptr,
@@ -1252,8 +1264,19 @@ static struct xe_vma *xe_vma_create(struct xe_vm *vm,
 			}
 		}
 
+		if (xe_vma_is_noncoherent(vma)) {
+			int err = xe_bo_noncoh_get(bo, true);
+
+			if (err) {
+				xe_vma_free(vma);
+				return ERR_PTR(err);
+			}
+		}
+
 		vm_bo = drm_gpuvm_bo_obtain_locked(vma->gpuva.vm, &bo->ttm.base);
 		if (IS_ERR(vm_bo)) {
+			if (xe_vma_is_noncoherent(vma))
+				xe_bo_noncoh_put(bo);
 			xe_vma_free(vma);
 			return ERR_CAST(vm_bo);
 		}
@@ -1362,6 +1385,8 @@ static void xe_vma_destroy(struct xe_vma *vma, struct dma_fence *fence)
 
 		drm_gpuva_unlink(&vma->gpuva);
 
+		if (xe_vma_is_noncoherent(vma))
+			xe_bo_noncoh_put(bo);
 		xe_bo_vma_count_dec_locked(bo);
 		if (vma->attr.purgeable_state == XE_MADV_PURGEABLE_WILLNEED)
 			xe_bo_willneed_put_locked(bo);

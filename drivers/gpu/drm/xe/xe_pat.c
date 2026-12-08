@@ -678,6 +678,7 @@ int xe_pat_init_early(struct xe_device *xe)
 {
 	xe->pat.idx[XE_CACHE_WB_COMPRESSION] = XE_PAT_INVALID_IDX;
 	xe->pat.idx[XE_CACHE_NONE_COMPRESSION] = XE_PAT_INVALID_IDX;
+	xe->pat.idx[XE_CACHE_NONE_COH_1WAY] = XE_PAT_INVALID_IDX;
 	if (GRAPHICS_VERx100(xe) == 3511) {
 		xe->pat.ops = &xe3p_xpc_pat_ops;
 		xe->pat.table = xe3p_xpc_pat_table;
@@ -688,6 +689,7 @@ int xe_pat_init_early(struct xe_device *xe)
 		xe->pat.idx[XE_CACHE_NONE] = 3;
 		xe->pat.idx[XE_CACHE_WT] = 3;	/* N/A (no display); use UC */
 		xe->pat.idx[XE_CACHE_WB] = 2;
+		xe->pat.idx[XE_CACHE_NONE_COH_1WAY] = 4;
 	} else if (GRAPHICS_VER(xe) == 35) {
 		xe->pat.ops = &xe2_pat_ops;
 		xe->pat.table = xe3p_lpg_pat_table;
@@ -704,6 +706,7 @@ int xe_pat_init_early(struct xe_device *xe)
 		xe->pat.idx[XE_CACHE_WB] = 2;
 		xe->pat.idx[XE_CACHE_NONE_COMPRESSION] = 12;
 		xe->pat.idx[XE_CACHE_WB_COMPRESSION] = 16;
+		xe->pat.idx[XE_CACHE_NONE_COH_1WAY] = 5;
 	} else if (GRAPHICS_VER(xe) == 30 || GRAPHICS_VER(xe) == 20) {
 		xe->pat.ops = &xe2_pat_ops;
 		if (GRAPHICS_VER(xe) == 30) {
@@ -728,6 +731,7 @@ int xe_pat_init_early(struct xe_device *xe)
 		xe->pat.idx[XE_CACHE_WT] = 15;
 		xe->pat.idx[XE_CACHE_WB] = 2;
 		xe->pat.idx[XE_CACHE_NONE_COMPRESSION] = 12; /*Applicable on xe2 and beyond */
+		xe->pat.idx[XE_CACHE_NONE_COH_1WAY] = 5;
 	} else if (xe->info.platform == XE_METEORLAKE) {
 		xe->pat.ops = &xelpg_pat_ops;
 		xe->pat.table = xelpg_pat_table;
@@ -891,6 +895,8 @@ int xe_pat_dump_sw_config(struct xe_gt *gt, struct drm_printer *p)
 			   xe->pat.idx[XE_CACHE_NONE_COMPRESSION]);
 		drm_printf(p, "IDX[XE_CACHE_WB_COMPRESSION] = %d\n",
 			   xe->pat.idx[XE_CACHE_WB_COMPRESSION]);
+		drm_printf(p, "IDX[XE_CACHE_NONE_COH_1WAY] = %d\n",
+			   xe->pat.idx[XE_CACHE_NONE_COH_1WAY]);
 	}
 
 	return 0;

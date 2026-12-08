@@ -8,6 +8,8 @@
 
 #include <linux/prandom.h>
 
+#include <drm/drm_cache.h>
+
 #include "tests/xe_kunit_helpers.h"
 #include "tests/xe_pci_test.h"
 
@@ -15,6 +17,7 @@
 #include "xe_pat.h"
 #include "xe_pci.h"
 #include "xe_pm.h"
+#include "xe_wa.h"
 
 static bool sanity_fence_failed(struct xe_device *xe, struct dma_fence *fence,
 				const char *str, struct kunit *test)
@@ -1135,10 +1138,435 @@ static void xe_migrate_access_memory_kunit(struct kunit *test)
 	access_memory_test_run_device(xe);
 }
 
+static bool clflush_fence_in_resv(struct dma_resv *resv, struct dma_fence *fence)
+{
+	struct dma_resv_iter cursor;
+	struct dma_fence *f;
+
+	dma_resv_for_each_fence(&cursor, resv, DMA_RESV_USAGE_KERNEL, f)
+		if (f == fence)
+			return true;
+
+	return false;
+}
+
+static void clflush_test_bo(struct kunit *test, struct xe_tile *tile,
+			    u32 flags, const char *str)
+{
+	/* Odd size to exercise multiple passes and a partial last pass. */
+	const u64 size = SZ_8M + SZ_4M + SZ_4K;
+	struct xe_device *xe = tile_to_xe(tile);
+	struct dma_fence *fence;
+	struct xe_bo *bo;
+	u64 ofs;
+
+	bo = xe_bo_create_pin_map_novm(xe, tile, size, ttm_bo_type_kernel,
+				       flags, false);
+	if (IS_ERR(bo)) {
+		KUNIT_FAIL(test, "%s: Failed to create bo: %pe\n", str, bo);
+		return;
+	}
+
+	for (ofs = 0; ofs < size; ofs += sizeof(u64))
+		xe_map_wr(xe, &bo->vmap, ofs, u64, ofs ^ 0xc0ffee00c0ffee00ull);
+
+	xe_bo_lock(bo, false);
+	fence = xe_migrate_clflush(tile->migrate, bo, bo->ttm.resource, false);
+	if (IS_ERR(fence)) {
+		KUNIT_FAIL(test, "%s: clflush failed: %pe\n", str, fence);
+		xe_bo_unlock(bo);
+		goto out;
+	}
+
+	KUNIT_EXPECT_TRUE_MSG(test, clflush_fence_in_resv(bo->ttm.base.resv, fence),
+			      "%s: fence not added as a kernel fence\n", str);
+	xe_bo_unlock(bo);
+
+	if (sanity_fence_failed(xe, fence, str, test)) {
+		dma_fence_put(fence);
+		goto out;
+	}
+	dma_fence_put(fence);
+
+	for (ofs = 0; ofs < size; ofs += sizeof(u64)) {
+		u64 expected = ofs ^ 0xc0ffee00c0ffee00ull;
+		u64 got = xe_map_rd(xe, &bo->vmap, ofs, u64);
+
+		if (got != expected) {
+			KUNIT_FAIL(test, "%s: mismatch at 0x%llx: expected 0x%llx got 0x%llx\n",
+				   str, ofs, expected, got);
+			break;
+		}
+	}
+
+out:
+	xe_bo_unpin_map_no_vm(bo);
+}
+
+static void clflush_test_expect_err(struct kunit *test, struct xe_tile *tile,
+				    u32 flags, int expected, const char *str)
+{
+	struct xe_device *xe = tile_to_xe(tile);
+	struct dma_fence *fence;
+	struct xe_bo *bo;
+
+	bo = xe_bo_create_pin_map_novm(xe, tile, SZ_64K, ttm_bo_type_kernel,
+				       flags, false);
+	if (IS_ERR(bo)) {
+		KUNIT_FAIL(test, "%s: Failed to create bo: %pe\n", str, bo);
+		return;
+	}
+
+	xe_bo_lock(bo, false);
+	fence = xe_migrate_clflush(tile->migrate, bo, bo->ttm.resource, false);
+	xe_bo_unlock(bo);
+
+	KUNIT_EXPECT_EQ_MSG(test, PTR_ERR_OR_ZERO(fence), expected,
+			    "%s: unexpected return\n", str);
+	if (!IS_ERR(fence)) {
+		dma_fence_wait(fence, false);
+		dma_fence_put(fence);
+	}
+
+	xe_bo_unpin_map_no_vm(bo);
+}
+
+static int clflush_test_run_device(struct xe_device *xe)
+{
+	struct kunit *test = kunit_get_current_test();
+	struct xe_tile *tile;
+	int id;
+
+	guard(xe_pm_runtime)(xe);
+	for_each_tile(tile, xe, id) {
+		if (IS_DGFX(xe) ||
+		    xe->pat.idx[XE_CACHE_NONE_COH_1WAY] == XE_PAT_INVALID_IDX) {
+			clflush_test_expect_err(test, tile, XE_BO_FLAG_SYSTEM,
+						-EOPNOTSUPP, "Unsupported platform");
+			continue;
+		}
+
+		kunit_info(test, "Testing clflush on tile %d\n", id);
+		clflush_test_bo(test, tile, XE_BO_FLAG_SYSTEM, "WB system bo");
+		clflush_test_bo(test, tile, XE_BO_FLAG_SYSTEM | XE_BO_FLAG_FORCE_WC,
+				"WC system bo");
+	}
+
+	return 0;
+}
+
+static void xe_migrate_clflush_kunit(struct kunit *test)
+{
+	struct xe_device *xe = test->priv;
+
+	clflush_test_run_device(xe);
+}
+
+#define CLFLUSH_COH_SIZE	SZ_64K
+#define CLFLUSH_COH_TIME_MS	1000
+
+/*
+ * Copy @src to @dst, reading @src through @src_pat_index and writing @dst
+ * through @dst_pat_index. Single pass.
+ */
+static struct dma_fence *clflush_coh_gpu_read(struct xe_migrate *m,
+					      struct xe_bo *src,
+					      struct xe_bo *dst,
+					      u16 src_pat_index,
+					      u16 dst_pat_index)
+{
+	struct xe_gt *gt = m->tile->primary_gt;
+	struct xe_device *xe = gt_to_xe(gt);
+	u32 avail_pts = max_mem_transfer_per_pass(xe) / LEVEL0_PAGE_TABLE_ENCODE_SIZE;
+	bool usm = xe->info.has_usm;
+	u64 size = xe_bo_size(src);
+	struct xe_res_cursor src_it, dst_it;
+	u64 src_L0_ofs, dst_L0_ofs;
+	u32 src_L0_pt, dst_L0_pt;
+	u32 batch_size, update_idx;
+	struct xe_sched_job *job;
+	struct dma_fence *fence;
+	struct xe_bb *bb;
+	u64 copy_size = size;
+
+	xe_res_first_sg(xe_bo_sg(src), 0, size, &src_it);
+	xe_res_first_sg(xe_bo_sg(dst), 0, size, &dst_it);
+
+	batch_size = 1 +
+		pte_update_size(m, 0, src->ttm.resource, &src_it, &copy_size,
+				&src_L0_ofs, &src_L0_pt, 0, 0, avail_pts) +
+		pte_update_size(m, 0, dst->ttm.resource, &dst_it, &copy_size,
+				&dst_L0_ofs, &dst_L0_pt, emit_copy_cmd_len(xe),
+				avail_pts, avail_pts);
+	if (XE_WARN_ON(copy_size != size))
+		return ERR_PTR(-EINVAL);
+
+	bb = xe_bb_new(gt, batch_size, usm);
+	if (IS_ERR(bb))
+		return ERR_CAST(bb);
+
+	__emit_pte(m, bb, src_L0_pt, false, src_pat_index, &src_it, copy_size,
+		   src->ttm.resource);
+	__emit_pte(m, bb, dst_L0_pt, false, dst_pat_index, &dst_it, copy_size,
+		   dst->ttm.resource);
+
+	bb->cs[bb->len++] = MI_BATCH_BUFFER_END;
+	update_idx = bb->len;
+
+	emit_copy(gt, bb, src_L0_ofs, dst_L0_ofs, copy_size, XE_PAGE_SIZE);
+
+	job = xe_bb_create_migration_job(m->q, bb, xe_migrate_batch_base(m, usm),
+					 update_idx);
+	if (IS_ERR(job)) {
+		xe_bb_free(bb, NULL);
+		return ERR_CAST(job);
+	}
+
+	xe_sched_job_add_migrate_flush(job, MI_INVALIDATE_TLB);
+
+	mutex_lock(&m->job_mutex);
+	fence = xe_migrate_job_push(m, job);
+	xe_migrate_fence_set(m, fence);
+	mutex_unlock(&m->job_mutex);
+
+	xe_bb_free(bb, fence);
+
+	return fence;
+}
+
+static int clflush_coh_wait(struct kunit *test, struct dma_fence *fence,
+			    const char *str)
+{
+	long ret;
+
+	if (IS_ERR(fence)) {
+		KUNIT_FAIL(test, "%s failed: %pe\n", str, fence);
+		return PTR_ERR(fence);
+	}
+
+	ret = dma_fence_wait_timeout(fence, false, 5 * HZ);
+	dma_fence_put(fence);
+	if (ret <= 0) {
+		KUNIT_FAIL(test, "%s timed out\n", str);
+		return -ETIMEDOUT;
+	}
+
+	return 0;
+}
+
+/*
+ * Leave a stale value in memory and a newer, dirty value in the CPU cache,
+ * optionally GPU clflush, and then read the BO on the GPU without snooping.
+ *
+ * Return: The number of qwords where the stale value was read, or a
+ * negative error code.
+ */
+static int clflush_coh_iter(struct kunit *test, struct xe_migrate *m,
+			    struct xe_bo *src, struct xe_bo *dst,
+			    u16 noncoh_pat, u16 dst_pat, u64 iter,
+			    bool gpu_clflush)
+{
+	u64 stale_val = iter << 1, new_val = (iter << 1) | 1;
+	u64 *src_map = src->vmap.vaddr;
+	u64 *dst_map = dst->vmap.vaddr;
+	struct dma_fence *fence;
+	int i, n = CLFLUSH_COH_SIZE / sizeof(u64);
+	int stale = 0, err;
+
+	for (i = 0; i < n; i++)
+		src_map[i] = stale_val;
+	drm_clflush_virt_range(src_map, CLFLUSH_COH_SIZE);
+
+	for (i = 0; i < n; i++)
+		WRITE_ONCE(src_map[i], new_val);
+
+	if (gpu_clflush) {
+		xe_bo_lock(src, false);
+		fence = xe_migrate_clflush(m, src, src->ttm.resource, false);
+		xe_bo_unlock(src);
+		err = clflush_coh_wait(test, fence, "GPU clflush");
+		if (err)
+			return err;
+	}
+
+	fence = clflush_coh_gpu_read(m, src, dst, noncoh_pat, dst_pat);
+	err = clflush_coh_wait(test, fence, "Non-coherent GPU read");
+	if (err)
+		return err;
+
+	for (i = 0; i < n; i++) {
+		u64 val = READ_ONCE(dst_map[i]);
+
+		if (val == stale_val) {
+			stale++;
+		} else if (val != new_val) {
+			KUNIT_FAIL(test, "Unexpected value 0x%llx at qword %d\n",
+				   val, i);
+			return -EINVAL;
+		}
+	}
+
+	return stale;
+}
+
+/*
+ * Pick the PAT used for the GPU write of the destination BO: 2-way
+ * coherent with non-transient L3 WB (not XD / XA) if the hardware provides
+ * it. Otherwise uncached 1-way coherent: still snooping, so the CPU never
+ * reads stale cache lines of the CPU-cached destination. Discrete devices
+ * are implicitly coherent and use plain uncached as the fallback.
+ */
+static u16 clflush_coh_dst_pat(struct xe_device *xe)
+{
+	u16 pat = xe_cache_pat_idx(xe, XE_CACHE_WB);
+	struct xe_gt *gt;
+	u8 id;
+
+	if (GRAPHICS_VER(xe) < 20 ||
+	    xe_pat_index_get_coh_mode(xe, pat) != XE_COH_2WAY ||
+	    xe_pat_index_get_l3_policy(xe, pat) != XE_L3_POLICY_WB)
+		goto out_uc;
+
+	/* These workarounds rewrite 2-way coherent PAT entries in hardware. */
+	for_each_gt(gt, xe, id)
+		if (XE_GT_WA(gt, 14026539277) || XE_GT_WA(gt, 14028564128))
+			goto out_uc;
+
+	return pat;
+
+out_uc:
+	return xe_cache_pat_idx(xe, IS_DGFX(xe) ? XE_CACHE_NONE :
+				XE_CACHE_NONE_COH_1WAY);
+}
+
+static void clflush_coh_test_tile(struct kunit *test, struct xe_tile *tile)
+{
+	struct xe_device *xe = tile_to_xe(tile);
+	struct xe_migrate *m = tile->migrate;
+	u16 noncoh_pat = xe_cache_pat_idx(xe, XE_CACHE_NONE);
+	u16 dst_pat = clflush_coh_dst_pat(xe);
+	struct xe_bo *src, *dst;
+	unsigned long iters = 0;
+	ktime_t end;
+	u64 iter = 1;
+	int ret;
+
+	if (xe_pat_index_get_coh_mode(xe, noncoh_pat) != XE_COH_NONE) {
+		kunit_mark_skipped(test, "No non-coherent PAT\n");
+		return;
+	}
+
+	src = xe_bo_create_pin_map_novm(xe, tile, CLFLUSH_COH_SIZE,
+					ttm_bo_type_kernel, XE_BO_FLAG_SYSTEM,
+					false);
+	if (IS_ERR(src)) {
+		KUNIT_FAIL(test, "Failed to create src bo: %pe\n", src);
+		return;
+	}
+
+	dst = xe_bo_create_pin_map_novm(xe, tile, CLFLUSH_COH_SIZE,
+					ttm_bo_type_kernel, XE_BO_FLAG_SYSTEM,
+					false);
+	if (IS_ERR(dst)) {
+		KUNIT_FAIL(test, "Failed to create dst bo: %pe\n", dst);
+		goto out_src;
+	}
+
+	if (src->ttm.ttm->caching != ttm_cached || src->vmap.is_iomem ||
+	    dst->vmap.is_iomem) {
+		kunit_mark_skipped(test, "Src bo is not CPU cached\n");
+		goto out_dst;
+	}
+
+	kunit_info(test, "Tile %u: src read PAT %u, dst write PAT %u\n",
+		   tile->id, noncoh_pat, dst_pat);
+
+	/*
+	 * Without GPU clflush. On integrated, a non-coherent read should miss
+	 * the CPU write. On discrete, system memory accesses are assumed to be
+	 * implicitly coherent regardless of PAT, so the write must always be
+	 * seen.
+	 */
+	end = ktime_add_ms(ktime_get(), CLFLUSH_COH_TIME_MS);
+	do {
+		ret = clflush_coh_iter(test, m, src, dst, noncoh_pat, dst_pat,
+				       iter++, false);
+		iters++;
+	} while (!ret && ktime_before(ktime_get(), end));
+
+	if (ret < 0)
+		goto out_dst;
+
+	if (IS_DGFX(xe)) {
+		if (ret)
+			KUNIT_FAIL(test, "Missed CPU write in %d qwords at iteration %lu\n",
+				   ret, iters);
+		else
+			kunit_info(test, "Tile %u: implicitly coherent in all %lu iterations\n",
+				   tile->id, iters);
+		/* No GPU clflush needed or supported on discrete. */
+		goto out_dst;
+	}
+
+	if (!ret) {
+		kunit_mark_skipped(test,
+				   "No missed CPU write in %lu iterations; can't verify GPU clflush\n",
+				   iters);
+		goto out_dst;
+	}
+	kunit_info(test, "Tile %u: missed CPU write in %d qwords after %lu iterations\n",
+		   tile->id, ret, iters);
+
+	/* With GPU clflush in-between, the CPU write must always be seen. */
+	iters = 0;
+	end = ktime_add_ms(ktime_get(), CLFLUSH_COH_TIME_MS);
+	do {
+		ret = clflush_coh_iter(test, m, src, dst, noncoh_pat, dst_pat,
+				       iter++, true);
+		iters++;
+	} while (!ret && ktime_before(ktime_get(), end));
+
+	if (ret > 0)
+		KUNIT_FAIL(test, "GPU clflush missed CPU write in %d qwords at iteration %lu\n",
+			   ret, iters);
+	else if (!ret)
+		kunit_info(test, "Tile %u: GPU clflush captured CPU write in all %lu iterations\n",
+			   tile->id, iters);
+
+out_dst:
+	xe_bo_unpin_map_no_vm(dst);
+out_src:
+	xe_bo_unpin_map_no_vm(src);
+}
+
+static void xe_migrate_clflush_coherency_kunit(struct kunit *test)
+{
+	struct xe_device *xe = test->priv;
+	struct xe_tile *tile;
+	int id;
+
+	if (!IS_ENABLED(CONFIG_X86)) {
+		kunit_skip(test, "Needs CPU clflush\n");
+		return;
+	}
+
+	if (!IS_DGFX(xe) &&
+	    xe->pat.idx[XE_CACHE_NONE_COH_1WAY] == XE_PAT_INVALID_IDX) {
+		kunit_skip(test, "GPU clflush not supported\n");
+		return;
+	}
+
+	guard(xe_pm_runtime)(xe);
+	for_each_tile(tile, xe, id)
+		clflush_coh_test_tile(test, tile);
+}
+
 static struct kunit_case xe_migrate_tests[] = {
 	KUNIT_CASE_PARAM(xe_migrate_sanity_kunit, xe_pci_live_device_gen_param),
 	KUNIT_CASE_PARAM(xe_validate_ccs_kunit, xe_pci_live_device_gen_param),
 	KUNIT_CASE_PARAM(xe_migrate_access_memory_kunit, xe_pci_live_device_gen_param),
+	KUNIT_CASE_PARAM(xe_migrate_clflush_kunit, xe_pci_live_device_gen_param),
+	KUNIT_CASE_PARAM(xe_migrate_clflush_coherency_kunit, xe_pci_live_device_gen_param),
 	{}
 };
 

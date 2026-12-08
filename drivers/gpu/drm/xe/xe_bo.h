@@ -233,6 +233,8 @@ void xe_bo_pin_account(struct xe_bo *bo);
 void xe_bo_unpin_account(struct xe_bo *bo);
 int xe_bo_validate(struct xe_bo *bo, struct xe_vm *vm, bool allow_res_evict,
 		   struct drm_exec *exec);
+int xe_bo_noncoh_get(struct xe_bo *bo, bool intr);
+void xe_bo_noncoh_put(struct xe_bo *bo);
 
 static inline bool xe_bo_is_pinned(struct xe_bo *bo)
 {
@@ -362,6 +364,21 @@ static inline void xe_bo_vma_count_dec_locked(struct xe_bo *bo)
 
 	xe_assert(xe_bo_device(bo), bo->purgeable.vma_count > 0);
 	bo->purgeable.vma_count--;
+}
+
+/**
+ * __xe_bo_noncoh_get() - Account a non-coherent GPU user without flushing
+ * @bo: The bo.
+ *
+ * Like xe_bo_noncoh_get(), but never flushes. Only for callers that know
+ * no flush is needed, because non-coherent access is rejected for bos
+ * that might need one. The caller must hold @bo's reservation lock.
+ */
+static inline void __xe_bo_noncoh_get(struct xe_bo *bo)
+{
+	xe_bo_assert_held(bo);
+
+	bo->noncoh_count++;
 }
 
 static inline void xe_bo_unpin_map_no_vm(struct xe_bo *bo)

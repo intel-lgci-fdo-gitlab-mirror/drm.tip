@@ -110,6 +110,20 @@ struct xe_bo {
 	/** @ccs_cleared: true means that CCS region of BO is already cleared */
 	bool ccs_cleared;
 
+	/**
+	 * @needs_clflush: The pages of this imported dma-buf may have dirty
+	 * CPU cache lines that must be flushed before non-coherent GPU
+	 * access. Set whenever the dma-buf mapping changes. Protected by the
+	 * bo's dma-resv lock.
+	 */
+	bool needs_clflush;
+
+	/**
+	 * @noncoh_count: Number of non-coherent GPU users, see
+	 * xe_bo_noncoh_get(). Protected by the bo's dma-resv lock.
+	 */
+	unsigned int noncoh_count;
+
 	/** @bb_ccs: BB instructions of CCS read/write. Valid only for VF */
 	struct xe_mem_pool_node *bb_ccs[XE_SRIOV_VF_CCS_CTX_COUNT];
 

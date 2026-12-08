@@ -9,6 +9,7 @@
 #include <linux/nodemask.h>
 #include <linux/nospec.h>
 
+#include <drm/drm_cache.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_dumb_buffers.h>
 #include <drm/drm_gem_ttm_helper.h>
@@ -396,6 +397,11 @@ struct xe_ttm_tt {
 	struct sg_table *sg;
 	/** @purgeable: Whether the content of the pages of @ttm is purgeable. */
 	bool purgeable;
+	/**
+	 * @needs_clflush: The pages were cleared through cached CPU writes
+	 * that are not yet flushed. Protected by the bo's reservation lock.
+	 */
+	bool needs_clflush;
 };
 
 static int xe_tt_map_sg(struct xe_device *xe, struct ttm_tt *tt)
@@ -679,6 +685,15 @@ static int xe_ttm_tt_populate(struct ttm_device *ttm_dev, struct ttm_tt *tt,
 	} else {
 		ttm_tt_clear_backed_up(tt);
 		err = ttm_pool_alloc(&ttm_dev->pool, tt, ctx);
+
+		/*
+		 * The pages were zeroed through cached CPU writes. Make
+		 * sure non-coherent GPU readers, like display, don't see
+		 * stale data from the previous page owner.
+		 */
+		if (!err && (tt->page_flags & TTM_TT_FLAG_ZERO_ALLOC) &&
+		    tt->caching == ttm_cached && !IS_DGFX(ttm_to_xe_device(ttm_dev)))
+			xe_tt->needs_clflush = true;
 	}
 	if (err)
 		return err;
@@ -855,9 +870,56 @@ static int xe_bo_trigger_rebind(struct xe_device *xe, struct xe_bo *bo,
  * backing store out. Should that assumption not hold, then we will be able
  * to unconditionally call unmap_attachment() when moving out to system.
  */
-static int xe_bo_move_dmabuf(struct ttm_buffer_object *ttm_bo,
-			     struct ttm_resource *new_res)
+/*
+ * Flush dirty CPU cache lines of the bo's pages in @res, if needed, before
+ * non-coherent GPU access. For imported dma-bufs, the GPU clflush fence is
+ * added to the bo's reservation object with DMA_RESV_USAGE_KERNEL. For
+ * native bos, only pages cleared by the CPU on populate are flushed, and
+ * that is done synchronously by the CPU.
+ */
+static int xe_bo_noncoh_flush(struct xe_bo *bo, struct ttm_resource *res,
+			      bool intr)
 {
+	struct xe_device *xe = xe_bo_device(bo);
+	struct dma_fence *fence;
+
+	if (IS_DGFX(xe))
+		return 0;
+
+	if (bo->ttm.type != ttm_bo_type_sg) {
+		struct xe_ttm_tt *xe_tt =
+			container_of(bo->ttm.ttm, struct xe_ttm_tt, ttm);
+
+		if (xe_tt->needs_clflush) {
+			drm_clflush_sg(xe_tt->sg);
+			xe_tt->needs_clflush = false;
+		}
+
+		return 0;
+	}
+
+	if (!bo->needs_clflush)
+		return 0;
+
+	fence = xe_migrate_clflush(xe_device_get_root_tile(xe)->migrate, bo,
+				   res, intr);
+	if (IS_ERR(fence)) {
+		if (PTR_ERR(fence) != -EOPNOTSUPP)
+			return PTR_ERR(fence);
+	} else {
+		dma_fence_put(fence);
+	}
+
+	bo->needs_clflush = false;
+
+	return 0;
+}
+
+static int xe_bo_move_dmabuf(struct ttm_buffer_object *ttm_bo,
+			     struct ttm_resource *new_res,
+			     struct ttm_operation_ctx *ctx)
+{
+	struct xe_bo *bo = ttm_to_xe_bo(ttm_bo);
 	struct dma_buf_attachment *attach = ttm_bo->base.import_attach;
 	struct xe_ttm_tt *xe_tt = container_of(ttm_bo->ttm, struct xe_ttm_tt,
 					       ttm);
@@ -890,6 +952,19 @@ static int xe_bo_move_dmabuf(struct ttm_buffer_object *ttm_bo,
 
 	ttm_bo->sg = sg;
 	xe_tt->sg = sg;
+
+	/* New pages, possibly with dirty CPU cache lines. */
+	bo->needs_clflush = true;
+	if (bo->noncoh_count) {
+		int ret = xe_bo_noncoh_flush(bo, new_res, ctx->interruptible);
+
+		if (ret) {
+			dma_buf_unmap_sgt(attach, sg, DMA_BIDIRECTIONAL);
+			ttm_bo->sg = NULL;
+			xe_tt->sg = NULL;
+			return ret;
+		}
+	}
 
 out:
 	ttm_bo_move_null(ttm_bo, new_res);
@@ -1161,7 +1236,7 @@ static int xe_bo_move(struct ttm_buffer_object *ttm_bo, bool evict,
 		if (new_mem->mem_type == XE_PL_SYSTEM)
 			ret = xe_bo_move_notify(bo, ctx);
 		if (!ret)
-			ret = xe_bo_move_dmabuf(ttm_bo, new_mem);
+			ret = xe_bo_move_dmabuf(ttm_bo, new_mem, ctx);
 		return ret;
 	}
 
@@ -3569,6 +3644,64 @@ int xe_bo_validate(struct xe_bo *bo, struct xe_vm *vm, bool allow_res_evict,
 	xe_vm_clear_validating(vm, allow_res_evict);
 
 	return ret;
+}
+
+/**
+ * xe_bo_noncoh_get() - Account a non-coherent GPU user of a bo
+ * @bo: The bo.
+ * @intr: Whether to perform any waits interruptibly.
+ *
+ * The pages of an imported dma-buf may have dirty CPU cache lines, since
+ * we don't know how the exporter maps them. Non-coherent GPU readers, such
+ * as display scanout or GPU mappings with a non-coherent PAT, need those
+ * cache lines flushed. Account such a user. On the first user, flush the
+ * bo if it is in %XE_PL_TT and not already flushed. While there are
+ * users, the bo is also flushed whenever its dma-buf mapping changes,
+ * see xe_bo_move_dmabuf().
+ *
+ * For an imported dma-buf the flush is asynchronous. Its fence is added
+ * to @bo's reservation object with %DMA_RESV_USAGE_KERNEL. Devices that
+ * don't need or can't do the flush skip it.
+ *
+ * For a native bo, only pages zeroed through cached CPU writes on
+ * populate are flushed, synchronously by the CPU, so that non-coherent
+ * readers can't see stale data from a previous page owner. Any other CPU
+ * writes through cached mappings are the responsibility of the writer.
+ *
+ * The caller must hold @bo's reservation lock.
+ *
+ * Return: 0 on success, negative error code on failure, in which case
+ * the user is not accounted.
+ */
+int xe_bo_noncoh_get(struct xe_bo *bo, bool intr)
+{
+	int err;
+
+	xe_bo_assert_held(bo);
+
+	if (bo->noncoh_count++ || !xe_bo_is_mem_type(bo, XE_PL_TT))
+		return 0;
+
+	err = xe_bo_noncoh_flush(bo, bo->ttm.resource, intr);
+	if (err)
+		bo->noncoh_count--;
+
+	return err;
+}
+
+/**
+ * xe_bo_noncoh_put() - Release a non-coherent GPU user of a bo
+ * @bo: The bo.
+ *
+ * Release a user accounted with xe_bo_noncoh_get() or
+ * __xe_bo_noncoh_get(). The caller must hold @bo's reservation lock.
+ */
+void xe_bo_noncoh_put(struct xe_bo *bo)
+{
+	xe_bo_assert_held(bo);
+	xe_assert(xe_bo_device(bo), bo->noncoh_count);
+
+	bo->noncoh_count--;
 }
 
 bool xe_bo_is_xe_bo(struct ttm_buffer_object *bo)

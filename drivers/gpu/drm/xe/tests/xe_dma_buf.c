@@ -30,6 +30,7 @@ static void check_residency(struct kunit *test, struct xe_bo *exported,
 			    struct drm_exec *exec)
 {
 	struct dma_buf_test_params *params = to_dma_buf_test_params(test->priv);
+	bool is_dgfx = IS_DGFX(xe_bo_device(imported));
 	struct dma_buf_attachment *attach;
 	u32 mem_type;
 	int ret;
@@ -58,6 +59,22 @@ static void check_residency(struct kunit *test, struct xe_bo *exported,
 		return;
 
 	/*
+	 * Hold a non-coherent user of the importer. Its first use and any
+	 * re-mapping of the dma-buf must flush CPU caches, except on DGFX.
+	 */
+	if (params->force_different_devices) {
+		KUNIT_EXPECT_TRUE(test, imported->needs_clflush);
+		ret = xe_bo_noncoh_get(imported, true);
+		if (ret) {
+			if (ret != -EINTR && ret != -ERESTARTSYS)
+				KUNIT_FAIL(test, "Noncoherent get failed with err=%d.\n",
+					   ret);
+			return;
+		}
+		KUNIT_EXPECT_EQ(test, imported->needs_clflush, is_dgfx);
+	}
+
+	/*
 	 * Evict exporter. Evicting the exported bo will
 	 * evict also the imported bo through the invalidate_mappings() functionality if
 	 * importer is on a different device. If they're on the same device,
@@ -68,13 +85,13 @@ static void check_residency(struct kunit *test, struct xe_bo *exported,
 		if (ret != -EINTR && ret != -ERESTARTSYS)
 			KUNIT_FAIL(test, "Evicting exporter failed with err=%d.\n",
 				   ret);
-		return;
+		goto out_noncoh;
 	}
 
 	/* Verify that also importer has been evicted to SYSTEM */
 	if (exported != imported && !xe_bo_is_mem_type(imported, XE_PL_SYSTEM)) {
 		KUNIT_FAIL(test, "Importer wasn't properly evicted.\n");
-		return;
+		goto out_noncoh;
 	}
 
 	/* Re-validate the importer. This should move also exporter in. */
@@ -83,8 +100,12 @@ static void check_residency(struct kunit *test, struct xe_bo *exported,
 		if (ret != -EINTR && ret != -ERESTARTSYS)
 			KUNIT_FAIL(test, "Validating importer failed with err=%d.\n",
 				   ret);
-		return;
+		goto out_noncoh;
 	}
+
+	/* The re-mapping must have been flushed for the non-coherent user. */
+	if (params->force_different_devices)
+		KUNIT_EXPECT_EQ(test, imported->needs_clflush, is_dgfx);
 
 	KUNIT_EXPECT_TRUE(test, xe_bo_is_mem_type(exported, mem_type));
 
@@ -104,6 +125,10 @@ static void check_residency(struct kunit *test, struct xe_bo *exported,
 		KUNIT_EXPECT_TRUE(test, xe_bo_is_mem_type(imported, XE_PL_TT));
 	else
 		KUNIT_EXPECT_TRUE(test, exported == imported);
+
+out_noncoh:
+	if (params->force_different_devices)
+		xe_bo_noncoh_put(imported);
 }
 
 static void xe_test_dmabuf_import_same_driver(struct xe_device *xe)

@@ -91,6 +91,11 @@ struct dma_fence *xe_migrate_clear(struct xe_migrate *m,
 				   u32 clear_flags,
 				   bool intr);
 
+struct dma_fence *xe_migrate_clflush(struct xe_migrate *m,
+				     struct xe_bo *bo,
+				     struct ttm_resource *res,
+				     bool intr);
+
 struct xe_vm *xe_migrate_get_vm(struct xe_migrate *m);
 
 void xe_migrate_wait(struct xe_migrate *m);

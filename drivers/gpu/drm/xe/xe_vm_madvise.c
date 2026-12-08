@@ -178,12 +178,32 @@ static void madvise_pat_index(struct xe_device *xe, struct xe_vm *vm,
 	xe_assert(vm->xe, op->type == DRM_XE_MEM_RANGE_ATTR_PAT);
 
 	for (i = 0; i < num_vmas; i++) {
-		if (vmas[i]->attr.pat_index == op->pat_index.val) {
-			vmas[i]->skip_invalidation = true;
-		} else {
-			vmas[i]->skip_invalidation = false;
-			vmas[i]->attr.pat_index = op->pat_index.val;
+		struct xe_vma *vma = vmas[i];
+		struct xe_bo *bo = xe_vma_bo(vma);
+		bool was_noncoh, is_noncoh;
+
+		if (vma->attr.pat_index == op->pat_index.val) {
+			vma->skip_invalidation = true;
+			continue;
 		}
+
+		vma->skip_invalidation = false;
+		was_noncoh = xe_vma_is_noncoherent(vma);
+		vma->attr.pat_index = op->pat_index.val;
+		is_noncoh = xe_vma_is_noncoherent(vma);
+
+		if (!bo || was_noncoh == is_noncoh)
+			continue;
+
+		/*
+		 * Non-coherent PATs are rejected for bos that may need a
+		 * CPU cache flush, see check_pat_args_are_sane(). Hence
+		 * only count.
+		 */
+		if (is_noncoh)
+			__xe_bo_noncoh_get(bo);
+		else
+			xe_bo_noncoh_put(bo);
 	}
 }
 

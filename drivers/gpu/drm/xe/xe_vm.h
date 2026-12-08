@@ -173,6 +173,8 @@ static inline bool xe_vma_is_cpu_addr_mirror(struct xe_vma *vma)
 	return vma->gpuva.flags & XE_VMA_SYSTEM_ALLOCATOR;
 }
 
+bool xe_vma_is_noncoherent(struct xe_vma *vma);
+
 static inline bool xe_vma_has_no_bo(struct xe_vma *vma)
 {
 	return !xe_vma_bo(vma);

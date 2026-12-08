@@ -593,6 +593,60 @@ static void xe_bo_evict_kunit(struct kunit *test)
 	evict_test_run_device(xe);
 }
 
+static void noncoh_clflush_test_run(struct xe_device *xe, u16 cpu_caching,
+				    struct kunit *test)
+{
+	struct drm_exec *exec = XE_VALIDATION_OPT_OUT;
+	bool expected = !IS_DGFX(xe) &&
+		cpu_caching == DRM_XE_GEM_CPU_CACHING_WB;
+	struct xe_ttm_tt *xe_tt;
+	struct xe_bo *bo;
+	int err;
+
+	bo = xe_bo_create_user(xe, NULL, SZ_64K, cpu_caching,
+			       XE_BO_FLAG_SYSTEM, exec);
+	if (IS_ERR(bo)) {
+		KUNIT_FAIL(test, "Failed to create bo: %pe\n", bo);
+		return;
+	}
+
+	xe_bo_lock(bo, false);
+	err = xe_bo_validate(bo, NULL, false, exec);
+	if (err) {
+		KUNIT_FAIL(test, "Failed to validate bo: %pe\n", ERR_PTR(err));
+		goto out_unlock;
+	}
+
+	xe_tt = container_of(bo->ttm.ttm, struct xe_ttm_tt, ttm);
+	KUNIT_EXPECT_EQ(test, xe_tt->needs_clflush, expected);
+
+	err = xe_bo_noncoh_get(bo, false);
+	if (err) {
+		KUNIT_FAIL(test, "Failed to get noncoh: %pe\n", ERR_PTR(err));
+		goto out_unlock;
+	}
+
+	KUNIT_EXPECT_FALSE(test, xe_tt->needs_clflush);
+	xe_bo_noncoh_put(bo);
+
+out_unlock:
+	xe_bo_unlock(bo);
+	xe_bo_put(bo);
+}
+
+/*
+ * Pages zeroed through cached CPU writes on populate must be flushed
+ * before the first non-coherent GPU user.
+ */
+static void xe_bo_noncoh_clflush_kunit(struct kunit *test)
+{
+	struct xe_device *xe = test->priv;
+
+	guard(xe_pm_runtime)(xe);
+	noncoh_clflush_test_run(xe, DRM_XE_GEM_CPU_CACHING_WB, test);
+	noncoh_clflush_test_run(xe, DRM_XE_GEM_CPU_CACHING_WC, test);
+}
+
 struct xe_bo_link {
 	struct list_head link;
 	struct xe_bo *bo;
@@ -831,6 +885,7 @@ static void xe_bo_shrink_kunit(struct kunit *test)
 static struct kunit_case xe_bo_tests[] = {
 	KUNIT_CASE_PARAM(xe_ccs_migrate_kunit, xe_pci_live_device_gen_param),
 	KUNIT_CASE_PARAM(xe_bo_evict_kunit, xe_pci_live_device_gen_param),
+	KUNIT_CASE_PARAM(xe_bo_noncoh_clflush_kunit, xe_pci_live_device_gen_param),
 	{}
 };
 
