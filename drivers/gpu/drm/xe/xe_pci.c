@@ -654,7 +654,7 @@ static int read_gmdid(struct xe_device *xe, enum xe_gmdid_type type, u32 *ver, u
 		int err;
 
 		/* Don't try to read media ver if media GT is not allowed */
-		if (type == GMDID_MEDIA && !xe_configfs_media_gt_allowed(to_pci_dev(xe->drm.dev))) {
+		if (type == GMDID_MEDIA && !xe_device_media_allowed(xe)) {
 			*ver = *revid = 0;
 			return 0;
 		}
@@ -676,8 +676,21 @@ static int read_gmdid(struct xe_device *xe, enum xe_gmdid_type type, u32 *ver, u
 		xe_guc_comm_init_early(&gt->uc.guc);
 
 		err = xe_gt_sriov_vf_bootstrap(gt);
-		if (err)
+		if (err) {
+			/*
+			 * The PF may have disabled media independently of this
+			 * VF's own decision, leaving no media GuC to talk to.
+			 */
+			if (type == GMDID_MEDIA) {
+				drm_info(&xe->drm,
+					 "media not available from PF (%pe), continuing without media\n",
+					 ERR_PTR(err));
+				xe->info.media_allowed = false;
+				*ver = *revid = 0;
+				return 0;
+			}
 			return err;
+		}
 
 		val = xe_gt_sriov_vf_gmdid(gt);
 	} else {
@@ -792,6 +805,18 @@ static int xe_probe_info_early(struct xe_device *xe,
 }
 
 /*
+ * Whether the user wants media at all.  The default (-1) leaves the decision
+ * to the driver.
+ */
+static bool media_wanted(struct xe_device *xe)
+{
+	if (xe_modparam.enable_media < 0)
+		return true;
+
+	return xe_modparam.enable_media;
+}
+
+/*
  * Initialize device info content that only depends on static driver_data
  * passed to the driver at probe time from PCI ID table.
  */
@@ -816,6 +841,9 @@ static int xe_info_init_early(struct xe_device *xe,
 		return err;
 
 	xe_wa_process_device_oob(xe);
+
+	xe->info.media_allowed = media_wanted(xe) &&
+		xe_configfs_media_gt_allowed(to_pci_dev(xe->drm.dev));
 
 	xe->info.dma_mask_size = desc->dma_mask_size;
 	xe->info.va_bits = desc->va_bits;
@@ -966,13 +994,13 @@ static struct xe_gt *alloc_media_gt(struct xe_tile *tile,
 	struct xe_device *xe = tile_to_xe(tile);
 	struct xe_gt *gt;
 
-	if (!xe_configfs_media_gt_allowed(to_pci_dev(xe->drm.dev))) {
-		xe_tile_info(tile, "Media GT disabled via configfs\n");
-		return NULL;
-	}
-
 	if (MEDIA_VER(xe) < 13 || !media_desc)
 		return NULL;
+
+	if (!xe_device_media_allowed(xe)) {
+		xe_tile_info(tile, "Media GT disabled\n");
+		return NULL;
+	}
 
 	gt = xe_gt_alloc(tile);
 	if (IS_ERR(gt))
