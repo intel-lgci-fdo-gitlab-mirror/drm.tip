@@ -663,8 +663,13 @@ int xe_pm_runtime_resume(struct xe_device *xe)
 
 	xe_i2c_pm_resume(xe, xe->d3cold.allowed);
 
-	if (xe->d3cold.allowed)
+	if (xe->d3cold.allowed) {
 		xe_sysctrl_pm_resume(xe);
+
+		err = xe_sysctrl_media_resume(xe, false);
+		if (err)
+			goto out;
+	}
 
 	xe_display_pm_runtime_resume_early(xe);
 
