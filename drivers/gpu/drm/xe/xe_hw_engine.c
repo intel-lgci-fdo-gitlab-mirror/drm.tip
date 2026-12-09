@@ -742,6 +742,40 @@ err_name:
 	return err;
 }
 
+/*
+ * Assign VCS/VECS logical IDs by interleaving across SCMIs: the first engine
+ * of each SCMI, then the second engine of each SCMI, and so on.  Engines that
+ * are fused off are simply skipped.
+ */
+static void __setup_media_logical_order(struct xe_gt *gt,
+					unsigned long id_mask,
+					unsigned long type_present_mask,
+					int num_per_scmi)
+{
+	struct xe_hw_engine *hwe;
+	int total_scmi = DIV_ROUND_UP(hweight_long(id_mask), num_per_scmi);
+	int id, next_logical = 0;
+	int logical[8] = {};
+
+	for (int scmi_hwe = 0; scmi_hwe < num_per_scmi; scmi_hwe++) {
+		for (int scmi = 0; scmi < total_scmi; scmi++) {
+			int instance = scmi * num_per_scmi + scmi_hwe;
+
+			if (type_present_mask & BIT(instance))
+				logical[instance] = next_logical++;
+		}
+	}
+
+	for_each_hw_engine(hwe, gt, id)
+		if (test_bit(id, &id_mask))
+			hwe->logical_instance = logical[hwe->instance];
+}
+
+#define SETUP_MEDIA_LOGICAL_ORDER(gt, type, num_per_scmi) \
+	__setup_media_logical_order(gt, XE_HW_ENGINE_##type##_MASK, \
+				    type##_INSTANCES(gt), \
+				    num_per_scmi)
+
 static int hw_engine_setup_logical_and_paging_mapping(struct xe_gt *gt)
 {
 	struct xe_device *xe = gt_to_xe(gt);
@@ -795,9 +829,18 @@ static int hw_engine_setup_logical_and_paging_mapping(struct xe_gt *gt)
 	 */
 	reserved_logical_bcs_start = num_copy_engines - num_paging_engines;
 
+	if (VCS_INSTANCES(gt))
+		SETUP_MEDIA_LOGICAL_ORDER(gt, VCS, gt->info.physical_vd_per_scmi);
+	if (VECS_INSTANCES(gt))
+		SETUP_MEDIA_LOGICAL_ORDER(gt, VECS, gt->info.physical_ve_per_scmi);
+
 	/* FIXME: Doing a simple logical mapping that works for most hardware */
 	for (class = 0; class < XE_ENGINE_CLASS_MAX; ++class) {
 		int logical_instance = 0;
+
+		if (class == XE_ENGINE_CLASS_VIDEO_DECODE ||
+		    class == XE_ENGINE_CLASS_VIDEO_ENHANCE)
+			continue;
 
 		for_each_hw_engine(hwe, gt, id) {
 			if (hwe->class == class) {
