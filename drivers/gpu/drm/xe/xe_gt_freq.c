@@ -49,6 +49,8 @@
  * - ``max_freq``: Max frequency request.
  *                 If max <= min, then freq_min becomes a fixed frequency
  *                 request.
+ * - ``ignore_eff_freq``: Toggle use of efficient freq. The indirect way of disabling
+ *                        use of efficient freq when min < RPe is still retained.
  */
 
 static struct xe_guc_pc *
@@ -242,6 +244,40 @@ static ssize_t power_profile_store(struct kobject *kobj,
 }
 static struct kobj_attribute attr_power_profile = __ATTR_RW(power_profile);
 
+static ssize_t ignore_eff_freq_show(struct kobject *kobj,
+				    struct kobj_attribute *attr,
+				    char *buff)
+{
+	struct device *dev = kobj_to_dev(kobj);
+	struct xe_guc_pc *pc = dev_to_pc(dev);
+
+	return sysfs_emit(buff, "%u\n", pc->ignore_eff_freq);
+}
+
+static ssize_t ignore_eff_freq_store(struct kobject *kobj,
+				     struct kobj_attribute *attr,
+				     const char *buff, size_t count)
+{
+	struct device *dev = kobj_to_dev(kobj);
+	struct xe_guc_pc *pc = dev_to_pc(dev);
+	int err;
+	u32 val;
+
+	err = kstrtou32(buff, 0, &val);
+	if (err)
+		return err;
+
+	if (val > 1)
+		return -EINVAL;
+
+	guard(xe_pm_runtime)(dev_to_xe(dev));
+	err = xe_guc_pc_set_ignore_eff_freq(pc, val);
+
+	return err ?: count;
+}
+
+static struct kobj_attribute attr_ignore_eff_freq = __ATTR_RW(ignore_eff_freq);
+
 static const struct attribute *freq_attrs[] = {
 	&attr_act_freq.attr,
 	&attr_cur_freq.attr,
@@ -252,6 +288,7 @@ static const struct attribute *freq_attrs[] = {
 	&attr_min_freq.attr,
 	&attr_max_freq.attr,
 	&attr_power_profile.attr,
+	&attr_ignore_eff_freq.attr,
 	NULL
 };
 
