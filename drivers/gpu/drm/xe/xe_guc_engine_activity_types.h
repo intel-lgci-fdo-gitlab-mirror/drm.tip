@@ -90,11 +90,14 @@ struct xe_guc_engine_activity {
 	bool supported;
 
 	/**
-	 * @eag: holds the device level engine activity data in native mode.
-	 * In SRIOV mode, points to an array with entries which holds the engine
-	 * activity data for PF and VF's
+	 * @eag: per-function engine activity caches (index 0 is the PF)
+	 * while the function buffer is registered. On a PF one extra trailing
+	 * group backs @device_eag, otherwise group 0 does.
 	 */
 	struct engine_activity_group *eag;
+
+	/** @device_eag: cache for the device-wide source, used by function 0 without VFs */
+	struct engine_activity_group *device_eag;
 
 	/** @device_buffer: buffer object for global engine activity */
 	struct engine_activity_buffer device_buffer;
