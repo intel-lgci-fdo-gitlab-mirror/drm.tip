@@ -6,6 +6,7 @@
 #ifndef _XE_GUC_ENGINE_ACTIVITY_TYPES_H_
 #define _XE_GUC_ENGINE_ACTIVITY_TYPES_H_
 
+#include <linux/spinlock.h>
 #include <linux/types.h>
 
 #include "xe_guc_fwif.h"
@@ -73,6 +74,9 @@ struct engine_activity_buffer {
  * struct xe_guc_engine_activity - Data used by engine activity implementation
  */
 struct xe_guc_engine_activity {
+	/** @lock: serializes buffer selection and software cache updates with transitions */
+	raw_spinlock_t lock;
+
 	/** @gpm_timestamp_shift: Right shift value for the gpm timestamp */
 	u32 gpm_timestamp_shift;
 
