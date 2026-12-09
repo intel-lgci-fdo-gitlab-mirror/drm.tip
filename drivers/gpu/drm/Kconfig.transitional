@@ -4,3 +4,11 @@
 # symbols. Sourced unconditionally from drivers/video/Kconfig, because
 # conditional sourcing turns into dependencies, which transitional symbols can't
 # have.
+
+config DRM_I915_DP_TUNNEL
+	bool
+	transitional
+
+config DRM_XE_DP_TUNNEL
+	bool
+	transitional
