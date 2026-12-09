@@ -762,7 +762,7 @@ static int xe_pmt_get_telem_guid(struct xe_device *xe, u32 record, u32 *guid)
  * * count   number of bytes read on success
  * * or any error from xe_pmt_telem_read()
  */
-int xe_pmt_read(struct xe_device *xe, u32 record, u32 offset, u64 *data, u32 count)
+static int xe_pmt_read(struct xe_device *xe, u32 record, u32 offset, u64 *data, u32 count)
 {
 	u32 guid;
 	int ret;
