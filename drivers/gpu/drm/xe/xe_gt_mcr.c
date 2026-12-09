@@ -443,19 +443,23 @@ static void init_steering_dss(struct xe_gt *gt)
 
 static void init_steering_oaddrm(struct xe_gt *gt)
 {
-	u64 hwe_mask = XE_HW_ENGINE_VCS0 | XE_HW_ENGINE_VECS0;
+	u32 vcs_mask = gt->info.engine_mask & XE_HW_ENGINE_VCS_MASK;
+	u32 vecs_mask = gt->info.engine_mask & XE_HW_ENGINE_VECS_MASK;
 
-	/* TODO: Add 'VD per SCMI' and 'VE per SCMI' values into 'struct xe_media_desc' */
-	if (MEDIA_VERx100(gt_to_xe(gt)) >= 3500)
-		hwe_mask |= XE_HW_ENGINE_VCS1 | XE_HW_ENGINE_VECS1;
 	/*
-	 * First instance is only terminated if the entire first media slice
-	 * is absent (i.e., no engines in hwe_mask).
+	 * If all media engines are fused off, OADDRM steering doesn't matter
+	 * since all register instances will be terminated.
 	 */
-	if (gt->info.engine_mask & hwe_mask)
-		gt->steering[OADDRM].group_target = 0;
-	else
-		gt->steering[OADDRM].group_target = 1;
+	if (!vcs_mask && !vecs_mask)
+		return;
+
+	/*
+	 * OADDRM steering group targets the SCMI number.  Just use the
+	 * SCMI associated with the first non-fused-off media engine.
+	 */
+	gt->steering[OADDRM].group_target = vcs_mask ?
+		__ffs(vcs_mask >> XE_HW_ENGINE_VCS0) / gt->info.physical_vd_per_scmi :
+		__ffs(vecs_mask >> XE_HW_ENGINE_VECS0) / gt->info.physical_ve_per_scmi;
 
 	gt->steering[OADDRM].instance_target = 0;	/* unused */
 }
