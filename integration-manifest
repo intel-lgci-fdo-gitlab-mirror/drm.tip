@@ -1,0 +1,46 @@
+drm drm-fixes 292ac9b693fa0ccb541abb54c60a8507507ce364
+	Linux 7.4-rc6
+drm-misc drm-misc-fixes 7f0cea520a82d1dcf2a16e6ae09c16a1d37cbdf2
+	drm/verisilicon: nuke planes' atomic_disable hooks
+drm-rust drm-rust-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-intel drm-intel-fixes 876c9f9097e94af6d85b102d4b3487240c8aae5c
+	drm/i915/backlight: Convert GOP PWM level to nits for VESA luminance
+drm-xe drm-xe-fixes 292ac9b693fa0ccb541abb54c60a8507507ce364
+	Linux 7.4-rc6
+drm-amdgpu drm-amdgpu-fixes e8d8f603c33aa045bf5636a49cea47818a9fe4df
+	drm/amdkfd: only fence and flush the devices whose queues got suspended
+drm drm-next 500905638f35ea49725e1507eb68de7b136527f7
+	Merge tag 'drm-rust-next-2026-12-08' of https://gitlab.freedesktop.org/drm/rust/kernel into drm-next
+drm-misc drm-misc-next-fixes 9a96e169c9267af918d28fb291df948d83112807
+	drm/panthor: Move cache-flush after UPDATE(UNMAPPED)
+drm-rust drm-rust-next-fixes a4c8dd96fdb1fce27ca86bbf060b4f0706393be4
+	nova-core: only bind to GPUs when explicitly requested
+drm-intel drm-intel-next-fixes 6628e7d4c6b25c8d18f1345e3a20d21829aae7e4
+	Linux 7.4-rc1
+drm-xe drm-xe-next-fixes 32a9c50fa39e6c60860c101cbf3c09a1db12b138
+	Merge tag 'drm-misc-next-2026-12-04' of https://gitlab.freedesktop.org/drm/misc/kernel into drm-next
+drm-amdgpu drm-amdgpu-next-fixes fbb201890156e04b062c4488d1b500de52367684
+	drm/amd/display: refresh cached HDMI FreeSync state
+drm-rust for-linux-next a4c8dd96fdb1fce27ca86bbf060b4f0706393be4
+	nova-core: only bind to GPUs when explicitly requested
+drm-misc drm-misc-next c157bf895df548f74ff90cc1ae63067ee5acac68
+	accel/qaic: Free the DBC buffer on management transfer errors
+drm-rust drm-rust-next a4c8dd96fdb1fce27ca86bbf060b4f0706393be4
+	nova-core: only bind to GPUs when explicitly requested
+drm-intel drm-intel-next 996fd57f7904b1031a337eb37c09de2ba58e87a3
+	drm/i915/backlight: Convert GOP PWM level to nits for VESA luminance
+drm-intel drm-intel-gt-next e83cb74fcf79862fb1034af8c6584ad407f01ed4
+	drm/i915/guc: Reject unsolicited deregister-done G2H
+drm-xe drm-xe-next f2fe19ac95bce8430d91a36d474520d755d9671d
+	drm/xe: Expose retired VRAM pages via drm-ras
+drm-amdgpu drm-amdgpu-next 43ddf7887581fc59f762454741f2c69177f763a3
+	drm/amdgpu: Add pci_domain to struct kfd_dbg_device_info_entry
+drm-intel topic/core-for-CI 9fa2f96677178cdbfe83b7fc714c081312f482bf
+	Revert "lockdep: Enable PROVE_RAW_LOCK_NESTING with PROVE_LOCKING."
+drm-xe topic/xe-for-CI 2a3310be28182bbbe040fae6c8dfca24c1812c26
+	drm/xe/pvc: Add GuC firmware definition
+drm topic/drm-next-nouveau-r570 6cc6e08d4542473d79ea83d9123d9d35e9c01c92
+	drm/nouveau/kms: add support for GB20x
+drm topic/pci-vgaarb-rework 93d41424caf7569ab50092a922477e2a881232b4
+	PCI/VGA: pass a data pointer to be used in the decode callback (v2)
