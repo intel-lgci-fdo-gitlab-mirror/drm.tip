@@ -93,6 +93,12 @@ struct xe_guc {
 		atomic_t reset_blocked;
 		/** @submission_state.lock: protects submission state */
 		struct mutex lock;
+		/**
+		 * @submission_state.kill_wq: wait queue for exec queue kill_sync
+		 * waiters, kept separate from &xe_guc_ct.wq so that waking them
+		 * from the G2H handler does not wake every CT waiter.
+		 */
+		wait_queue_head_t kill_wq;
 		/** @submission_state.enabled: submission is enabled */
 		bool enabled;
 		/**

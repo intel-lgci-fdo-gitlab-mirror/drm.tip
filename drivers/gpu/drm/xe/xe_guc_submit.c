@@ -326,6 +326,7 @@ int xe_guc_submit_init(struct xe_guc *guc)
 	gt->exec_queue_ops = &guc_exec_queue_ops;
 
 	xa_init(&guc->submission_state.exec_queue_lookup);
+	init_waitqueue_head(&guc->submission_state.kill_wq);
 
 	primelockdep(guc);
 
@@ -558,6 +559,26 @@ static void set_min_preemption_timeout(struct xe_guc *guc, struct xe_exec_queue 
 static bool vf_recovery(struct xe_guc *guc)
 {
 	return xe_gt_recovery_pending(guc_to_gt(guc));
+}
+
+static void guc_wake_kill_waiters(struct xe_guc *guc)
+{
+	/* wq_has_sleeper() implies a full barrier, pairing with the waiter */
+	if (wq_has_sleeper(&guc->submission_state.kill_wq))
+		wake_up_all(&guc->submission_state.kill_wq);
+}
+
+/**
+ * xe_guc_submit_wake_kill_waiters() - Wake exec queue kill_sync waiters
+ * @guc: the &xe_guc
+ *
+ * Wake any exec queue kill_sync waiters so they re-evaluate their wait
+ * condition, e.g. after VF migration recovery has started.
+ */
+void xe_guc_submit_wake_kill_waiters(struct xe_guc *guc)
+{
+	if (guc->submission_state.initialized)
+		guc_wake_kill_waiters(guc);
 }
 
 static void xe_guc_exec_queue_trigger_cleanup(struct xe_exec_queue *q)
@@ -1446,6 +1467,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
 			if (xe_exec_queue_get_unless_zero(q))
 				set_exec_queue_wedged(q);
 		mutex_unlock(&guc->submission_state.lock);
+		guc_wake_kill_waiters(guc);
 	} else {
 		/* Forcefully kill any remaining exec queues, signal fences */
 		guc_submit_reset_prepare(guc);
@@ -2347,6 +2369,28 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
 	xe_guc_exec_queue_trigger_cleanup(q);
 }
 
+static void guc_exec_queue_kill_sync(struct xe_exec_queue *q)
+{
+	struct xe_exec_queue *primary = xe_exec_queue_multi_queue_primary(q);
+	struct xe_guc *guc = exec_queue_to_guc(primary);
+	long ret;
+
+	xe_assert(guc_to_xe(guc), exec_queue_killed(q));
+
+	ret = wait_event_timeout(guc->submission_state.kill_wq,
+				 (!exec_queue_enabled(primary) &&
+				  !exec_queue_pending_disable(primary) &&
+				  !exec_queue_pending_enable(primary)) ||
+				 xe_guc_read_stopped(guc) ||
+				 vf_recovery(guc) ||
+				 exec_queue_wedged(primary), HZ * 5);
+	if (!ret) {
+		xe_gt_warn(q->gt, "Queue kill failed to respond, guc_id=%d\n",
+			   primary->guc->id);
+		xe_gt_reset_async(q->gt);
+	}
+}
+
 static void guc_exec_queue_add_msg(struct xe_exec_queue *q, struct xe_sched_msg *msg,
 				   u32 opcode)
 {
@@ -2838,6 +2882,7 @@ static const struct xe_exec_queue_ops guc_exec_queue_ops = {
 	.init = guc_exec_queue_init,
 	.reinit_kernel = guc_exec_queue_reinit_kernel,
 	.kill = guc_exec_queue_kill,
+	.kill_sync = guc_exec_queue_kill_sync,
 	.fini = guc_exec_queue_fini,
 	.destroy = guc_exec_queue_destroy,
 	.set_priority = guc_exec_queue_set_priority,
@@ -2919,6 +2964,7 @@ static int guc_submit_reset_prepare(struct xe_guc *guc)
 	ret = atomic_fetch_or(1, &guc->submission_state.stopped);
 	smp_wmb();
 	wake_up_all(&guc->ct.wq);
+	guc_wake_kill_waiters(guc);
 
 	return ret;
 }
@@ -3482,6 +3528,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
 		clear_exec_queue_pending_enable(q);
 		smp_wmb();
 		wake_up_all(&guc->ct.wq);
+		guc_wake_kill_waiters(guc);
 	} else {
 		bool was_pending;
 
@@ -3527,6 +3574,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
 		 */
 		smp_wmb();
 		wake_up_all(&guc->ct.wq);
+		guc_wake_kill_waiters(guc);
 	}
 }
 
