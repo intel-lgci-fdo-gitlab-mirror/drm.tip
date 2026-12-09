@@ -631,3 +631,7 @@ int xe_guc_engine_activity_init(struct xe_guc *guc)
 	return devm_add_action_or_reset(gt_to_xe(gt)->drm.dev, engine_activity_fini,
 					engine_activity);
 }
+
+#if IS_BUILTIN(CONFIG_DRM_XE_KUNIT_TEST)
+#include "tests/xe_guc_engine_activity_kunit.c"
+#endif
