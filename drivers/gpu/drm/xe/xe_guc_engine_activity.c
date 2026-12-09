@@ -22,6 +22,18 @@
 
 #define TOTAL_QUANTA 0x8000
 
+/*
+ * With no VFs, function 0 reads the device-wide buffer. With VFs enabled, it
+ * reads the PF entry of the function buffer. These are independent counters, so
+ * each source has its own software cache. Always select buffer and cache with
+ * this helper, under engine_activity->lock.
+ */
+static bool use_device_source(struct xe_guc_engine_activity *engine_activity,
+			      unsigned int index)
+{
+	return !index && !engine_activity->num_functions;
+}
+
 static struct iosys_map engine_activity_map(struct xe_guc *guc, struct xe_hw_engine *hwe,
 					    unsigned int index)
 {
@@ -31,12 +43,12 @@ static struct iosys_map engine_activity_map(struct xe_guc *guc, struct xe_hw_eng
 	u16 guc_logical_instance = xe_hwe_guc_logical_instance(hwe);
 	size_t offset;
 
-	if (engine_activity->num_functions) {
-		buffer = &engine_activity->function_buffer;
-		offset = sizeof(struct guc_engine_activity_data) * index;
-	} else {
+	if (use_device_source(engine_activity, index)) {
 		buffer = &engine_activity->device_buffer;
 		offset = 0;
+	} else {
+		buffer = &engine_activity->function_buffer;
+		offset = sizeof(struct guc_engine_activity_data) * index;
 	}
 
 	offset += offsetof(struct guc_engine_activity_data,
@@ -52,12 +64,12 @@ static struct iosys_map engine_metadata_map(struct xe_guc *guc,
 	struct engine_activity_buffer *buffer;
 	size_t offset;
 
-	if (engine_activity->num_functions) {
-		buffer = &engine_activity->function_buffer;
-		offset = sizeof(struct guc_engine_activity_metadata) * index;
-	} else {
+	if (use_device_source(engine_activity, index)) {
 		buffer = &engine_activity->device_buffer;
 		offset = 0;
+	} else {
+		buffer = &engine_activity->function_buffer;
+		offset = sizeof(struct guc_engine_activity_metadata) * index;
 	}
 
 	return IOSYS_MAP_INIT_OFFSET(&buffer->metadata_bo->vmap, offset);
@@ -74,13 +86,15 @@ static int allocate_engine_activity_group(struct xe_guc *guc)
 	 */
 	num_activity_group = IS_SRIOV_PF(xe) ? xe_sriov_pf_get_totalvfs(xe) + 1 : 1;
 
-	engine_activity->eag  = drmm_kcalloc(&xe->drm, num_activity_group,
+	/* One more group holds the device-wide source, independent of the function ones */
+	engine_activity->eag  = drmm_kcalloc(&xe->drm, num_activity_group + 1,
 					     sizeof(struct engine_activity_group), GFP_KERNEL);
 
 	if (!engine_activity->eag)
 		return -ENOMEM;
 
 	engine_activity->num_activity_group = num_activity_group;
+	engine_activity->device_eag = &engine_activity->eag[num_activity_group];
 
 	return 0;
 }
@@ -148,11 +162,18 @@ static bool is_engine_activity_supported(struct xe_guc *guc)
 	return true;
 }
 
+static struct engine_activity_group *
+engine_activity_group(struct xe_guc_engine_activity *engine_activity, unsigned int index)
+{
+	return use_device_source(engine_activity, index) ?
+		engine_activity->device_eag : &engine_activity->eag[index];
+}
+
 static struct engine_activity *hw_engine_to_engine_activity(struct xe_hw_engine *hwe,
 							    unsigned int index)
 {
-	struct xe_guc *guc = &hwe->gt->uc.guc;
-	struct engine_activity_group *eag = &guc->engine_activity.eag[index];
+	struct engine_activity_group *eag =
+		engine_activity_group(&hwe->gt->uc.guc.engine_activity, index);
 	u16 guc_class = xe_hwe_to_guc_class(hwe);
 	u16 guc_logical_instance = xe_hwe_guc_logical_instance(hwe);
 
@@ -302,17 +323,40 @@ static int enable_function_engine_activity_stats(struct xe_guc *guc, u32 num_fun
 	return xe_guc_ct_send_block(&guc->ct, action, ARRAY_SIZE(action));
 }
 
-static void engine_activity_set_cpu_ts(struct xe_guc *guc, unsigned int index)
+static void engine_activity_set_cpu_ts(struct engine_activity_group *eag)
 {
-	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
-	struct engine_activity_group *eag = &engine_activity->eag[index];
+	ktime_t now = ktime_get();
 	int i, j;
-
-	xe_gt_assert(guc_to_gt(guc), index < engine_activity->num_activity_group);
 
 	for (i = 0; i < GUC_MAX_ENGINE_CLASSES; i++)
 		for (j = 0; j < GUC_MAX_INSTANCES_PER_CLASS; j++)
-			eag->engine[i][j].last_cpu_ts = ktime_get();
+			eag->engine[i][j].last_cpu_ts = now;
+}
+
+/*
+ * A newly registered function buffer is a new counter epoch: drop everything
+ * cached from the previous one, otherwise stale change numbers can suppress
+ * updates and stale counters produce bogus deltas. Software accumulators
+ * (total, quanta*) are kept so they stay monotonic.
+ */
+static void engine_activity_reset_function_caches(struct xe_guc_engine_activity *engine_activity,
+						  unsigned int count)
+{
+	unsigned int n, i, j;
+
+	for (n = 0; n < count; n++) {
+		for (i = 0; i < GUC_MAX_ENGINE_CLASSES; i++)
+			for (j = 0; j < GUC_MAX_INSTANCES_PER_CLASS; j++) {
+				struct engine_activity *ea = &engine_activity->eag[n].engine[i][j];
+
+				memset(&ea->activity, 0, sizeof(ea->activity));
+				memset(&ea->metadata, 0, sizeof(ea->metadata));
+				ea->running = false;
+				ea->active = 0;
+				ea->quanta_remainder_ns = 0;
+			}
+		engine_activity_set_cpu_ts(&engine_activity->eag[n]);
+	}
 }
 
 static u32 gpm_timestamp_shift(struct xe_gt *gt)
@@ -356,6 +400,7 @@ static int engine_activity_disable_function_stats(struct xe_guc *guc)
 	/* Unpublish before freeing: readers map the buffers only under the lock */
 	spin_lock_irqsave(&engine_activity->lock, flags);
 	engine_activity->num_functions = 0;
+	engine_activity_set_cpu_ts(engine_activity->device_eag);
 	spin_unlock_irqrestore(&engine_activity->lock, flags);
 
 	free_engine_activity_buffers(buffer);
@@ -369,7 +414,7 @@ static int engine_activity_enable_function_stats(struct xe_guc *guc, int num_vfs
 	struct engine_activity_buffer *buffer = &engine_activity->function_buffer;
 	unsigned int num_functions;
 	unsigned long flags;
-	int ret, i;
+	int ret;
 
 	if (!num_vfs)
 		return 0;
@@ -390,11 +435,9 @@ static int engine_activity_enable_function_stats(struct xe_guc *guc, int num_vfs
 		return ret;
 	}
 
-	/* Publish the buffer only once it is allocated and registered */
+	/* Start a fresh epoch for all functions, then publish the buffer */
 	spin_lock_irqsave(&engine_activity->lock, flags);
-	/* skip PF as it was already setup */
-	for (i = 1; i < num_functions; i++)
-		engine_activity_set_cpu_ts(guc, i);
+	engine_activity_reset_function_caches(engine_activity, num_functions);
 	engine_activity->num_functions = num_functions;
 	spin_unlock_irqrestore(&engine_activity->lock, flags);
 
@@ -518,7 +561,7 @@ void xe_guc_engine_activity_enable_stats(struct xe_guc *guc)
 		xe_gt_err(guc_to_gt(guc), "failed to enable activity stats: %pe\n", ERR_PTR(ret));
 	} else {
 		spin_lock_irqsave(&guc->engine_activity.lock, flags);
-		engine_activity_set_cpu_ts(guc, 0);
+		engine_activity_set_cpu_ts(guc->engine_activity.device_eag);
 		spin_unlock_irqrestore(&guc->engine_activity.lock, flags);
 	}
 }
