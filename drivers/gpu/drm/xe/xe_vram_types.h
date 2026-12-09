@@ -12,6 +12,7 @@
 
 #include "xe_ttm_vram_mgr_types.h"
 
+struct xe_bo;
 struct xe_device;
 struct xe_migrate;
 
@@ -63,6 +64,10 @@ struct xe_vram_region {
 	struct xe_ttm_vram_mgr ttm;
 	/** @placement: TTM placement dedicated for this region */
 	u32 placement;
+#if IS_ENABLED(CONFIG_DRM_XE_DEBUG_MEM)
+	/** @memtest_bo: Temporary BO at the end of the usable region */
+	struct xe_bo *memtest_bo;
+#endif
 #if IS_ENABLED(CONFIG_DRM_XE_PAGEMAP)
 	/** @migrate: Back pointer to migrate */
 	struct xe_migrate *migrate;

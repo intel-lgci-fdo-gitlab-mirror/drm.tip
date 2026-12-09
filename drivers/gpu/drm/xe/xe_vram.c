@@ -471,40 +471,47 @@ static void memtest_bo_cleanup(void *arg)
 
 int xe_vram_reserve_memtest_bo(struct xe_device *xe)
 {
-	struct xe_tile *tile;
-	u8 id;
+	struct xe_vram_region *vram;
+	unsigned int index;
 
 	if (IS_SRIOV_VF(xe))
 		return 0;
 
-	for_each_tile(tile, xe, id) {
-		u64 vram_size;
+	for_each_vram_region(vram, xe, index) {
+		struct xe_tile *tile = &xe->tiles[vram->id];
+		const char *region = vram == tile->mem.vram ? "" : " kernel VRAM";
+		u32 flags = XE_BO_FLAG_VRAM_IF_DGFX(tile);
+		struct xe_bo *bo;
 
-		if (!tile->mem.vram)
+		if (vram->usable_size < SZ_64K) {
+			drm_info(&xe->drm, "Tile %d%s: Too small, skipping VRAM memtest\n",
+				 tile->id, region);
 			continue;
+		}
 
-		if (tile->mem.vram->io_size < tile->mem.vram->usable_size) {
+		if (vram->io_size < vram->usable_size) {
 			drm_info(&xe->drm,
-				 "Tile %d: Small-BAR system detected, skipping VRAM memtest\n",
-				 id);
+				 "Tile %d%s: Small-BAR system detected, skipping VRAM memtest\n",
+				 tile->id, region);
 			continue;
 		}
 
-		vram_size = tile->mem.vram->usable_size;
+		/* Place this kernel BO in mem.vram, not in kernel_vram */
+		if (vram == tile->mem.vram)
+			flags |= XE_BO_FLAG_FORCE_USER_VRAM;
 
-		tile->mem.memtest_bo = xe_bo_create_pin_map_at_novm(xe, tile, SZ_64K,
-								    vram_size - SZ_64K,
-								    ttm_bo_type_kernel,
-								    XE_BO_FLAG_VRAM_IF_DGFX(tile),
-								    0, false);
-		if (IS_ERR(tile->mem.memtest_bo)) {
-			drm_warn(&xe->drm, "Tile %d: Failed to reserve memtest BO\n", id);
-			tile->mem.memtest_bo = NULL;
+		bo = xe_bo_create_pin_map_at_novm(xe, tile, SZ_64K,
+						  vram->usable_size - SZ_64K,
+						  ttm_bo_type_kernel, flags, 0, false);
+		if (IS_ERR(bo)) {
+			drm_warn(&xe->drm, "Tile %d%s: Failed to reserve memtest BO\n",
+				 tile->id, region);
 			continue;
 		}
 
-		drm_info(&xe->drm, "Tile %d: Reserved memtest BO at offset 0x%llx\n",
-			 id, vram_size - SZ_64K);
+		vram->memtest_bo = bo;
+		drm_info(&xe->drm, "Tile %d%s: Reserved memtest BO at offset 0x%llx\n",
+			 tile->id, region, (u64)vram->usable_size - SZ_64K);
 	}
 
 	return devm_add_action_or_reset(xe->drm.dev, memtest_bo_cleanup, xe);
@@ -512,28 +519,30 @@ int xe_vram_reserve_memtest_bo(struct xe_device *xe)
 
 void xe_vram_free_memtest_bos(struct xe_device *xe)
 {
-	struct xe_tile *tile;
-	u8 id;
+	struct xe_vram_region *vram;
+	unsigned int index;
 
-	for_each_tile(tile, xe, id) {
-		if (tile->mem.memtest_bo) {
-			xe_bo_unpin_map_no_vm(tile->mem.memtest_bo);
-			tile->mem.memtest_bo = NULL;
+	for_each_vram_region(vram, xe, index) {
+		if (vram->memtest_bo) {
+			xe_bo_unpin_map_no_vm(vram->memtest_bo);
+			vram->memtest_bo = NULL;
 		}
 	}
 }
 
 int xe_vram_memtest(struct xe_device *xe)
 {
-	struct xe_tile *tile;
-	u8 id;
+	struct xe_vram_region *vram;
+	unsigned int index;
 	int err = 0;
 
 	if (IS_SRIOV_VF(xe))
 		return 0;
 
-	for_each_tile(tile, xe, id) {
-		struct xe_bo *last_page_bo = tile->mem.memtest_bo;
+	for_each_vram_region(vram, xe, index) {
+		struct xe_tile *tile = &xe->tiles[vram->id];
+		struct xe_bo *last_page_bo = vram->memtest_bo;
+		const char *region = vram == tile->mem.vram ? "" : " kernel VRAM";
 		struct dma_fence *fence;
 		bool overlap = false;
 		int i;
@@ -542,7 +551,7 @@ int xe_vram_memtest(struct xe_device *xe)
 		if (!last_page_bo || !tile->migrate)
 			continue;
 
-		drm_info(&xe->drm, "Tile %d: Running VRAM memtest...\n", id);
+		drm_info(&xe->drm, "Tile %d%s: Running VRAM memtest...\n", tile->id, region);
 
 		/* CPU write and readback first and last byte of the last page */
 		xe_map_wr(xe, &last_page_bo->vmap, 0, u8, 0xA5);
@@ -550,16 +559,16 @@ int xe_vram_memtest(struct xe_device *xe)
 
 		val = xe_map_rd(xe, &last_page_bo->vmap, 0, u8);
 		if (drm_WARN(&xe->drm, val != 0xA5,
-			     "Tile %d: CPU memtest failed at offset 0 (expected 0xA5, got 0x%02x)\n",
-			     id, val)) {
+			     "Tile %d%s: CPU memtest failed at offset 0 (expected 0xA5, got 0x%02x)\n",
+			     tile->id, region, val)) {
 			err = -EIO;
 			goto unpin;
 		}
 
 		val = xe_map_rd(xe, &last_page_bo->vmap, SZ_64K - 1, u8);
 		if (drm_WARN(&xe->drm, val != 0x5A,
-			     "Tile %d: CPU memtest failed at offset 65535 (expected 0x5A, got 0x%02x)\n",
-			     id, val)) {
+			     "Tile %d%s: CPU memtest failed at offset 65535 (expected 0x5A, got 0x%02x)\n",
+			     tile->id, region, val)) {
 			err = -EIO;
 			goto unpin;
 		}
@@ -581,8 +590,16 @@ int xe_vram_memtest(struct xe_device *xe)
 
 		val = xe_map_rd(xe, &last_page_bo->vmap, 0, u8);
 		if (drm_WARN(&xe->drm, val != 0x00,
-			     "Tile %d: GPU memtest clear failed at offset 0 (expected 0x00, got 0x%02x)\n",
-			     id, val)) {
+			     "Tile %d%s: GPU memtest clear failed at offset 0 (expected 0x00, got 0x%02x)\n",
+			     tile->id, region, val)) {
+			err = -EIO;
+			goto unpin;
+		}
+
+		val = xe_map_rd(xe, &last_page_bo->vmap, SZ_64K - 1, u8);
+		if (drm_WARN(&xe->drm, val != 0x00,
+			     "Tile %d%s: GPU memtest clear failed at offset 65535 (expected 0x00, got 0x%02x)\n",
+			     tile->id, region, val)) {
 			err = -EIO;
 			goto unpin;
 		}
@@ -594,7 +611,7 @@ int xe_vram_memtest(struct xe_device *xe)
 		 * special attention to the l2 flush below. Currently that is
 		 * hard coded to the root tile.
 		 */
-		if (!id && xe_device_has_flat_ccs(xe) &&
+		if (vram == xe->tiles[0].mem.vram && xe_device_has_flat_ccs(xe) &&
 		    GRAPHICS_VERx100(xe) >= 2000) {
 			struct xe_bo *scratch_bo_before;
 			struct xe_bo *scratch_bo_after;
@@ -680,13 +697,13 @@ int xe_vram_memtest(struct xe_device *xe)
 		}
 
 		if (drm_WARN(&xe->drm, overlap,
-			     "Tile %d: VRAM bounds overlap CCS region! VRAM sizing is incorrect.\n",
-			     id)) {
+			     "Tile %d%s: VRAM bounds overlap CCS region! VRAM sizing is incorrect.\n",
+			     tile->id, region)) {
 			err = -EINVAL;
 			goto unpin;
 		}
 
-		drm_info(&xe->drm, "Tile %d: VRAM memtest completed.\n", id);
+		drm_info(&xe->drm, "Tile %d%s: VRAM memtest completed.\n", tile->id, region);
 
 unpin:
 		if (err)
