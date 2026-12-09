@@ -152,6 +152,8 @@ static const struct xe_media_desc media_xem = {
 	.hw_engine_mask =
 		GENMASK(XE_HW_ENGINE_VCS7, XE_HW_ENGINE_VCS0) |
 		GENMASK(XE_HW_ENGINE_VECS3, XE_HW_ENGINE_VECS0),
+	.physical_vd_per_scmi = 2,
+	.physical_ve_per_scmi = 1,
 };
 
 static const struct xe_media_desc media_xelpmp = {
@@ -159,6 +161,16 @@ static const struct xe_media_desc media_xelpmp = {
 		GENMASK(XE_HW_ENGINE_VCS7, XE_HW_ENGINE_VCS0) |
 		GENMASK(XE_HW_ENGINE_VECS3, XE_HW_ENGINE_VECS0) |
 		BIT(XE_HW_ENGINE_GSCCS0),
+	.physical_vd_per_scmi = 2,
+	.physical_ve_per_scmi = 1,
+};
+
+static const struct xe_media_desc media_xe3 = {
+	.hw_engine_mask =
+		GENMASK(XE_HW_ENGINE_VCS7, XE_HW_ENGINE_VCS0) |
+		GENMASK(XE_HW_ENGINE_VECS3, XE_HW_ENGINE_VECS0),
+	.physical_vd_per_scmi = 2,
+	.physical_ve_per_scmi = 2,
 };
 
 static const struct xe_media_desc media_xe3p_lpm = {
@@ -167,6 +179,8 @@ static const struct xe_media_desc media_xe3p_lpm = {
 		GENMASK(XE_HW_ENGINE_VECS3, XE_HW_ENGINE_VECS0) |
 		BIT(XE_HW_ENGINE_GSCCS0),
 	.has_sem64 = 1,
+	.physical_vd_per_scmi = 2,
+	.physical_ve_per_scmi = 2,
 };
 
 static const struct xe_media_desc media_xe3p_hpm = {
@@ -175,7 +189,9 @@ static const struct xe_media_desc media_xe3p_hpm = {
 	.hw_engine_mask =
 		GENMASK(XE_HW_ENGINE_VCS7, XE_HW_ENGINE_VCS0) |
 		GENMASK(XE_HW_ENGINE_VECS3, XE_HW_ENGINE_VECS0) |
-		BIT(XE_HW_ENGINE_GSCCS0)
+		BIT(XE_HW_ENGINE_GSCCS0),
+	.physical_vd_per_scmi = 2,
+	.physical_ve_per_scmi = 2,
 };
 
 /* Pre-GMDID Graphics IPs */
@@ -210,8 +226,8 @@ static const struct xe_ip media_ips[] = {
 	{ 1300, "Xe_LPM+", &media_xelpmp },
 	{ 1301, "Xe2_HPM", &media_xelpmp },
 	{ 2000, "Xe2_LPM", &media_xelpmp },
-	{ 3000, "Xe3_LPM", &media_xelpmp },
-	{ 3002, "Xe3_LPM", &media_xelpmp },
+	{ 3000, "Xe3_LPM", &media_xe3 },
+	{ 3002, "Xe3_LPM", &media_xe3 },
 	{ 3500, "Xe3p_LPM", &media_xe3p_lpm },
 	{ 3503, "Xe3p_HPM", &media_xe3p_hpm },
 };
@@ -954,8 +970,11 @@ static struct xe_gt *alloc_primary_gt(struct xe_tile *tile,
 	 * Before media version 13, the media IP was part of the primary GT
 	 * so we need to add the media engines to the primary GT's engine list.
 	 */
-	if (MEDIA_VER(xe) < 13 && media_desc)
+	if (MEDIA_VER(xe) < 13 && media_desc) {
 		gt->info.engine_mask |= media_desc->hw_engine_mask;
+		gt->info.physical_vd_per_scmi = media_desc->physical_vd_per_scmi;
+		gt->info.physical_ve_per_scmi = media_desc->physical_ve_per_scmi;
+	}
 
 	return gt;
 }
@@ -986,6 +1005,8 @@ static struct xe_gt *alloc_media_gt(struct xe_tile *tile,
 	gt->info.has_sem64 = media_desc->has_sem64 &&
 		!(MEDIA_VERx100(xe) == 3500 && xe->info.step.media < STEP_B0);
 	gt->info.engine_mask = media_desc->hw_engine_mask;
+	gt->info.physical_vd_per_scmi = media_desc->physical_vd_per_scmi;
+	gt->info.physical_ve_per_scmi = media_desc->physical_ve_per_scmi;
 
 	return gt;
 }

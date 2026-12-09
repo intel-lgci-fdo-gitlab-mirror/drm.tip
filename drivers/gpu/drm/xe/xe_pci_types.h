@@ -93,6 +93,13 @@ struct xe_graphics_desc {
 struct xe_media_desc {
 	u64 hw_engine_mask;	/* hardware engines provided by media IP */
 
+	/*
+	 * Number of engines physically grouped into a SCMI (media slice)
+	 * before fusing is considered.
+	 */
+	u8 physical_vd_per_scmi:4;
+	u8 physical_ve_per_scmi:4;
+
 	u8 has_indirect_ring_state:1;
 	u8 has_uncorrectable_error_reporting:1;
 	u8 has_sem64:1;

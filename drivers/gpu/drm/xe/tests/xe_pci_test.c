@@ -42,6 +42,17 @@ static void check_media_ip(struct kunit *test)
 	const struct xe_ip *param = test->param_value;
 	const struct xe_media_desc *media = param->desc;
 	u64 mask = media->hw_engine_mask;
+	u8 scmi_vd = media->physical_vd_per_scmi;
+	u8 scmi_ve = media->physical_ve_per_scmi;
+
+	/*
+	 * # of engines per SCMI can only be 0 if there are no engines of
+	 * that type in the engine mask.
+	 */
+	if (mask & XE_HW_ENGINE_VCS_MASK)
+		KUNIT_ASSERT_NE(test, scmi_vd, 0);
+	if (mask & XE_HW_ENGINE_VECS_MASK)
+		KUNIT_ASSERT_NE(test, scmi_ve, 0);
 
 	/* VCS, VECS and GSCCS engines are allowed on the media IP */
 	mask &= ~(XE_HW_ENGINE_VCS_MASK |

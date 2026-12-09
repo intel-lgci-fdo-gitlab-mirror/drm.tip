@@ -160,6 +160,16 @@ struct xe_gt {
 		u16 multi_queue_engine_class_mask;
 		/** @info.id: Unique ID of this GT within the PCI Device */
 		u8 id;
+		/**
+		 * @info.physical_vd_per_scmi: Maximum number of VD engines that
+		 * can exist in a single SCMI.
+		 */
+		u8 physical_vd_per_scmi:4;
+		/**
+		 * @info.physical_ve_per_scmi: Maximum number of VE engines that
+		 * can exist in a single SCMI.
+		 */
+		u8 physical_ve_per_scmi:4;
 		/** @info.has_indirect_ring_state: GT has indirect ring state support */
 		u8 has_indirect_ring_state:1;
 		/**
