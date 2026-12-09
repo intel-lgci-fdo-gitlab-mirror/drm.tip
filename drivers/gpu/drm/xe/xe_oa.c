@@ -53,6 +53,8 @@ enum xe_oam_unit_type {
 	XE_OAM_UNIT_SAG,
 	XE_OAM_UNIT_SCMI_0,
 	XE_OAM_UNIT_SCMI_1,
+
+	XE_OAM_NUM_UNITS,
 };
 
 enum xe_oa_submit_deps {
@@ -2809,6 +2811,10 @@ int xe_oa_register(struct xe_device *xe)
 
 static u32 num_oa_units_per_gt(struct xe_gt *gt)
 {
+	struct xe_hw_engine *hwe;
+	unsigned long scmi_mask = 0;
+	int max_unit, id;
+
 	if (xe_gt_is_main_type(gt) || GRAPHICS_VER(gt_to_xe(gt)) < 20)
 		/*
 		 * Mert OA unit belongs to the SoC, not a gt, so should be accessed using
@@ -2816,10 +2822,37 @@ static u32 num_oa_units_per_gt(struct xe_gt *gt)
 		 * accessing via xe_root_mmio_gt()->mmio.
 		 */
 		return xe_device_has_mert(gt_to_xe(gt)) ? 2 : 1;
-	else if (!IS_DGFX(gt_to_xe(gt)))
-		return XE_OAM_UNIT_SCMI_0 + 1; /* SAG + SCMI_0 */
-	else
-		return XE_OAM_UNIT_SCMI_1 + 1; /* SAG + SCMI_0 + SCMI_1 */
+
+	for_each_hw_engine(hwe, gt, id) {
+		if (hwe->class == XE_ENGINE_CLASS_VIDEO_DECODE)
+			set_bit(hwe->instance / gt->info.physical_vd_per_scmi, &scmi_mask);
+		else if (hwe->class == XE_ENGINE_CLASS_VIDEO_ENHANCE)
+			set_bit(hwe->instance / gt->info.physical_ve_per_scmi, &scmi_mask);
+	}
+
+	/*
+	 * The value returned here is used for array allocation, so even if
+	 * lower index SCMIs are fused-off and not used, they still need to be
+	 * included in the allocation size.  Allocate based on the maximum SCMI
+	 * number, plus one extra entry for the SAG unit.
+	 */
+	max_unit = fls(scmi_mask) + 1;
+
+	/*
+	 * Based on register offsets, hardware theoretically supports up to 8 VD
+	 * and 4 VE engines (although no current platforms truly has that many
+	 * engines yet).  That means there could also theoretically be up to 8
+	 * SCMIs if an IP had one VD per SCMI.  However existing platforms
+	 * haven't needed to go past SCMI1 yet, so the register ranges for
+	 * higher SCMI OAM units haven't been defined yet.  If a future platform
+	 * starts using more SCMIs, we'll need to make sure the register groups
+	 * for the additional units are defined in the driver before we start
+	 * returning a higher value here.
+	 */
+	if (xe_gt_WARN_ON(gt, max_unit > XE_OAM_NUM_UNITS))
+		max_unit = XE_OAM_NUM_UNITS;
+
+	return max_unit;
 }
 
 static u32 __hwe_oam_unit(struct xe_hw_engine *hwe)
@@ -2831,6 +2864,13 @@ static u32 __hwe_oam_unit(struct xe_hw_engine *hwe)
 
 	if (GRAPHICS_VER(gt_to_xe(hwe->gt)) < 20)
 		return 0;
+	else if (hwe->class == XE_ENGINE_CLASS_VIDEO_DECODE)
+		return XE_OAM_UNIT_SCMI_0 +
+			hwe->instance / hwe->gt->info.physical_vd_per_scmi;
+	else if (hwe->class == XE_ENGINE_CLASS_VIDEO_ENHANCE)
+		return XE_OAM_UNIT_SCMI_0 +
+			hwe->instance / hwe->gt->info.physical_ve_per_scmi;
+
 	/*
 	 * XE_OAM_UNIT_SAG has only GSCCS attached to it, but only on some platforms. Also
 	 * GSCCS cannot be used to submit batches to program the OAM unit. Therefore we don't
@@ -2838,16 +2878,6 @@ static u32 __hwe_oam_unit(struct xe_hw_engine *hwe)
 	 * unit without attached engines. Fused off engines can also result in oa_unit's with
 	 * num_engines == 0. OA streams can be opened on all OA units.
 	 */
-	else if (hwe->engine_id == XE_HW_ENGINE_GSCCS0)
-		return XE_OA_UNIT_INVALID;
-	else if (!IS_DGFX(gt_to_xe(hwe->gt)))
-		return XE_OAM_UNIT_SCMI_0;
-	else if (hwe->class == XE_ENGINE_CLASS_VIDEO_ENHANCE &&
-		 MEDIA_VERx100(gt_to_xe(hwe->gt)) < 3500)
-		return (hwe->instance & 0x1) + 1;
-	else
-		return (hwe->instance / 2 & 0x1) + 1;
-
 	return XE_OA_UNIT_INVALID;
 }
 
