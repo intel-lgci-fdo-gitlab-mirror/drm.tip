@@ -894,6 +894,43 @@ void xe_gt_mcr_multicast_write(struct xe_gt *gt, struct xe_reg_mcr reg_mcr,
 	mcr_unlock(gt);
 }
 
+/**
+ * xe_gt_mcr_multicast_rmw - read a non-terminated instance of an MCR register,
+ *			     update the value based on the @set and @clr masks,
+ *			     and write the updated value to all instances of
+ *			     the MCR register.
+ * @gt: GT structure
+ * @reg_mcr: register to modify
+ * @clr: mask of bits to clear
+ * @set: mask of bits to set
+ *
+ * This function should be used only for those registers for which all the
+ * instances have the same value. This function assumes the caller is already
+ * holding any necessary forcewake domains.
+ */
+void xe_gt_mcr_multicast_rmw(struct xe_gt *gt, struct xe_reg_mcr reg_mcr,
+			     u32 clr, u32 set)
+{
+	const struct xe_reg reg = to_xe_reg(reg_mcr);
+	u8 group, instance;
+	bool steer;
+	u32 val;
+
+	xe_gt_assert(gt, !IS_SRIOV_VF(gt_to_xe(gt)));
+
+	steer = xe_gt_mcr_get_nonterminated_steering(gt, reg_mcr,
+						     &group, &instance);
+	mcr_lock(gt);
+	if (steer)
+		val = rw_with_mcr_steering(gt, reg_mcr, MCR_OP_READ,
+					   group, instance, 0);
+	else
+		val = xe_mmio_read32(&gt->mmio, reg);
+	val = (val & ~clr) | set;
+	xe_mmio_write32(&gt->mmio, reg, val);
+	mcr_unlock(gt);
+}
+
 void xe_gt_mcr_steering_dump(struct xe_gt *gt, struct drm_printer *p)
 {
 	for (int i = 0; i < NUM_STEERING_TYPES; i++) {
