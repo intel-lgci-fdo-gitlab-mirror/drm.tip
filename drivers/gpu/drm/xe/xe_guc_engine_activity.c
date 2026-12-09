@@ -278,18 +278,17 @@ static int enable_engine_activity_stats(struct xe_guc *guc)
 	return xe_guc_ct_send_block(&guc->ct, action, ARRAY_SIZE(action));
 }
 
-static int enable_function_engine_activity_stats(struct xe_guc *guc, bool enable)
+static int enable_function_engine_activity_stats(struct xe_guc *guc, u32 num_functions)
 {
 	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
-	u32 metadata_ggtt_addr = 0, ggtt_addr = 0, num_functions = 0;
+	u32 metadata_ggtt_addr = 0, ggtt_addr = 0;
 	struct engine_activity_buffer *buffer = &engine_activity->function_buffer;
 	u32 action[6];
 	int len = 0;
 
-	if (enable) {
+	if (num_functions) {
 		metadata_ggtt_addr = xe_bo_ggtt_addr(buffer->metadata_bo);
 		ggtt_addr = xe_bo_ggtt_addr(buffer->activity_bo);
-		num_functions = engine_activity->num_functions;
 	}
 
 	action[len++] = XE_GUC_ACTION_SET_FUNCTION_ENGINE_ACTIVITY_BUFFER;
@@ -333,7 +332,7 @@ static bool is_function_valid(struct xe_guc *guc, unsigned int fn_id)
 	if (!IS_SRIOV_PF(xe) && fn_id)
 		return false;
 
-	if (engine_activity->num_functions && fn_id >= engine_activity->num_functions)
+	if (fn_id >= engine_activity->num_activity_group)
 		return false;
 
 	return true;
@@ -343,17 +342,23 @@ static int engine_activity_disable_function_stats(struct xe_guc *guc)
 {
 	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
 	struct engine_activity_buffer *buffer = &engine_activity->function_buffer;
+	unsigned long flags;
 	int ret;
 
 	if (!engine_activity->num_functions)
 		return 0;
 
-	ret = enable_function_engine_activity_stats(guc, false);
+	/* GuC stops using the buffer once this returns */
+	ret = enable_function_engine_activity_stats(guc, 0);
 	if (ret)
 		return ret;
 
-	free_engine_activity_buffers(buffer);
+	/* Unpublish before freeing: readers map the buffers only under the lock */
+	spin_lock_irqsave(&engine_activity->lock, flags);
 	engine_activity->num_functions = 0;
+	spin_unlock_irqrestore(&engine_activity->lock, flags);
+
+	free_engine_activity_buffers(buffer);
 
 	return 0;
 }
@@ -362,28 +367,36 @@ static int engine_activity_enable_function_stats(struct xe_guc *guc, int num_vfs
 {
 	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
 	struct engine_activity_buffer *buffer = &engine_activity->function_buffer;
+	unsigned int num_functions;
+	unsigned long flags;
 	int ret, i;
 
 	if (!num_vfs)
 		return 0;
 
-	/* This includes 1 PF and num_vfs */
-	engine_activity->num_functions = num_vfs + 1;
+	if (engine_activity->num_functions)
+		return -EBUSY;
 
-	ret = allocate_engine_activity_buffers(guc, buffer, engine_activity->num_functions);
+	/* This includes 1 PF and num_vfs */
+	num_functions = num_vfs + 1;
+
+	ret = allocate_engine_activity_buffers(guc, buffer, num_functions);
 	if (ret)
 		return ret;
 
-	ret = enable_function_engine_activity_stats(guc, true);
+	ret = enable_function_engine_activity_stats(guc, num_functions);
 	if (ret) {
 		free_engine_activity_buffers(buffer);
-		engine_activity->num_functions = 0;
 		return ret;
 	}
 
+	/* Publish the buffer only once it is allocated and registered */
+	spin_lock_irqsave(&engine_activity->lock, flags);
 	/* skip PF as it was already setup */
-	for (i = 1; i < engine_activity->num_functions; i++)
+	for (i = 1; i < num_functions; i++)
 		engine_activity_set_cpu_ts(guc, i);
+	engine_activity->num_functions = num_functions;
+	spin_unlock_irqrestore(&engine_activity->lock, flags);
 
 	return 0;
 }
@@ -399,13 +412,27 @@ static int engine_activity_enable_function_stats(struct xe_guc *guc, int num_vfs
 u64 xe_guc_engine_activity_active_ticks(struct xe_guc *guc, struct xe_hw_engine *hwe,
 					unsigned int fn_id)
 {
+	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
+	unsigned long flags;
+	u64 ticks = 0;
+
 	if (!xe_guc_engine_activity_supported(guc))
 		return 0;
 
-	if (!is_function_valid(guc, fn_id))
-		return 0;
+	spin_lock_irqsave(&engine_activity->lock, flags);
+	if (is_function_valid(guc, fn_id)) {
+		if (fn_id && !engine_activity->num_functions) {
+			/* VFs disabled: report the last value, don't touch any buffer */
+			struct engine_activity *ea = hw_engine_to_engine_activity(hwe, fn_id);
 
-	return get_engine_active_ticks(guc, hwe, fn_id);
+			ticks = ea->total + ea->active;
+		} else {
+			ticks = get_engine_active_ticks(guc, hwe, fn_id);
+		}
+	}
+	spin_unlock_irqrestore(&engine_activity->lock, flags);
+
+	return ticks;
 }
 
 /**
@@ -419,13 +446,23 @@ u64 xe_guc_engine_activity_active_ticks(struct xe_guc *guc, struct xe_hw_engine 
 u64 xe_guc_engine_activity_total_ticks(struct xe_guc *guc, struct xe_hw_engine *hwe,
 				       unsigned int fn_id)
 {
+	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
+	unsigned long flags;
+	u64 ticks = 0;
+
 	if (!xe_guc_engine_activity_supported(guc))
 		return 0;
 
-	if (!is_function_valid(guc, fn_id))
-		return 0;
+	spin_lock_irqsave(&engine_activity->lock, flags);
+	if (is_function_valid(guc, fn_id)) {
+		if (fn_id && !engine_activity->num_functions)
+			ticks = hw_engine_to_engine_activity(hwe, fn_id)->quanta;
+		else
+			ticks = get_engine_total_ticks(guc, hwe, fn_id);
+	}
+	spin_unlock_irqrestore(&engine_activity->lock, flags);
 
-	return get_engine_total_ticks(guc, hwe, fn_id);
+	return ticks;
 }
 
 /**
@@ -470,16 +507,20 @@ int xe_guc_engine_activity_function_stats(struct xe_guc *guc, int num_vfs, bool 
  */
 void xe_guc_engine_activity_enable_stats(struct xe_guc *guc)
 {
+	unsigned long flags;
 	int ret;
 
 	if (!xe_guc_engine_activity_supported(guc))
 		return;
 
 	ret = enable_engine_activity_stats(guc);
-	if (ret)
+	if (ret) {
 		xe_gt_err(guc_to_gt(guc), "failed to enable activity stats: %pe\n", ERR_PTR(ret));
-	else
+	} else {
+		spin_lock_irqsave(&guc->engine_activity.lock, flags);
 		engine_activity_set_cpu_ts(guc, 0);
+		spin_unlock_irqrestore(&guc->engine_activity.lock, flags);
+	}
 }
 
 static void engine_activity_fini(void *arg)
@@ -501,6 +542,8 @@ int xe_guc_engine_activity_init(struct xe_guc *guc)
 	struct xe_guc_engine_activity *engine_activity = &guc->engine_activity;
 	struct xe_gt *gt = guc_to_gt(guc);
 	int ret;
+
+	spin_lock_init(&engine_activity->lock);
 
 	engine_activity->supported = is_engine_activity_supported(guc);
 	if (!engine_activity->supported)
