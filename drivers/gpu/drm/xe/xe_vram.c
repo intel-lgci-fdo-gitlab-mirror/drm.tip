@@ -207,6 +207,48 @@ static void vram_fini(void *arg)
 	}
 }
 
+/* Each tile has two region slots: 2 * id for mem.vram and 2 * id + 1 for mem.kernel_vram. */
+static struct xe_vram_region *vram_region_slot(struct xe_device *xe, unsigned int slot)
+{
+	struct xe_tile *tile = &xe->tiles[slot / 2];
+
+	return slot % 2 ? tile->mem.kernel_vram : tile->mem.vram;
+}
+
+/**
+ * xe_vram_region_next() - Find the next distinct usable VRAM region
+ * @xe: the &xe_device
+ * @index: position in the walk, 0 to start, advanced past the returned region
+ *
+ * Walk mem.vram and mem.kernel_vram of each tile. Skip regions without usable
+ * memory, and regions already returned, as mem.kernel_vram can be mem.vram.
+ * Use for_each_vram_region() rather than calling this directly.
+ *
+ * Return: the next region, or NULL at the end of the walk
+ */
+struct xe_vram_region *xe_vram_region_next(struct xe_device *xe, unsigned int *index)
+{
+	while (*index < 2 * xe->info.tile_count) {
+		unsigned int slot = (*index)++, previous;
+		struct xe_vram_region *vram = vram_region_slot(xe, slot);
+
+		if (!vram || !vram->usable_size)
+			continue;
+
+		/*
+		 * Return a region only at its first slot, as two slots can hold
+		 * the same region (kernel_vram can be mem.vram).
+		 */
+		for (previous = 0; previous < slot; previous++)
+			if (vram_region_slot(xe, previous) == vram)
+				break;
+		if (previous == slot)
+			return vram;
+	}
+
+	return NULL;
+}
+
 struct xe_vram_region *xe_vram_region_alloc(struct xe_device *xe, u8 id, u32 placement)
 {
 	struct xe_vram_region *vram;

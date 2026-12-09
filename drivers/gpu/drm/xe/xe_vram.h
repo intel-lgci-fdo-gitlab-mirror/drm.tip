@@ -15,6 +15,12 @@ struct ttm_resource;
 struct xe_vram_region *xe_map_resource_to_region(struct ttm_resource *res);
 int xe_vram_probe(struct xe_device *xe);
 
+struct xe_vram_region *xe_vram_region_next(struct xe_device *xe, unsigned int *index);
+
+/* Walk the distinct usable VRAM regions of all tiles */
+#define for_each_vram_region(vram, xe, index) \
+	for ((index) = 0; ((vram) = xe_vram_region_next((xe), &(index))); )
+
 struct xe_vram_region *xe_vram_region_alloc(struct xe_device *xe, u8 id, u32 placement);
 
 resource_size_t xe_vram_region_io_start(const struct xe_vram_region *vram);

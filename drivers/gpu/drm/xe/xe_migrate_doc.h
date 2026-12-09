@@ -18,8 +18,9 @@
  *
  * The special VM is configured with a page structure where we can dynamically
  * map BOs which need to be copied and cleared, dynamically map other VM's page
- * table BOs for updates, and identity map the entire device's VRAM with 1 GB
- * pages.
+ * table BOs for updates, and identity map the usable VRAM regions. Reserved
+ * gaps remain unmapped. The identity map uses 1 GB pages where possible, with
+ * 2 MB and 4 KB pages at region boundaries.
  *
  * Currently the page structure consists of 32 physical pages with 16 being
  * reserved for BO mapping during copies and clear, 1 reserved for kernel binds,
