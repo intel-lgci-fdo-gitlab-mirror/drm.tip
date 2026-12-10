@@ -974,6 +974,7 @@ static int plane_atomic_check(struct intel_atomic_state *state,
 		intel_atomic_get_old_crtc_state(state, crtc);
 	struct intel_crtc_state *new_crtc_state =
 		intel_atomic_get_new_crtc_state(state, crtc);
+	int ret;
 
 	if (new_crtc_state && intel_crtc_is_joiner_secondary(new_crtc_state)) {
 		struct intel_crtc *primary_crtc =
@@ -993,6 +994,13 @@ static int plane_atomic_check(struct intel_atomic_state *state,
 	intel_plane_copy_uapi_plane_damage(new_plane_state,
 					   old_primary_crtc_plane_state,
 					   new_primary_crtc_plane_state);
+
+	if (new_primary_crtc_plane_state->uapi.color_pipeline) {
+		ret = drm_atomic_add_affected_colorops(&state->base,
+						       new_primary_crtc_plane_state->uapi.plane);
+		if (ret)
+			return ret;
+	}
 
 	intel_plane_copy_uapi_to_hw_state(state,
 					  new_plane_state,
