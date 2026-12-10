@@ -242,7 +242,7 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
 				hwe->eclass->sched_props.job_timeout_ms;
 	if (q->flags & EXEC_QUEUE_FLAG_KERNEL &&
 	    q->flags & EXEC_QUEUE_FLAG_HIGH_PRIORITY)
-		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_KERNEL;
+		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_REALTIME;
 	else
 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_NORMAL;
 
@@ -784,19 +784,19 @@ struct xe_exec_queue *xe_exec_queue_lookup(struct xe_file *xef, u32 id)
  *
  * Returns the maximum priority level that can be assigned to an exec queues.
  *
- * Return: Maximum priority level (HIGH if CAP_SYS_NICE, NORMAL otherwise)
+ * Return: Maximum priority level (REALTIME if CAP_SYS_NICE, NORMAL otherwise)
  */
 enum xe_exec_queue_priority
 xe_exec_queue_device_get_max_priority(struct xe_device *xe)
 {
-	return capable(CAP_SYS_NICE) ? XE_EXEC_QUEUE_PRIORITY_HIGH :
+	return capable(CAP_SYS_NICE) ? XE_EXEC_QUEUE_PRIORITY_REALTIME :
 				       XE_EXEC_QUEUE_PRIORITY_NORMAL;
 }
 
 static int exec_queue_set_priority(struct xe_device *xe, struct xe_exec_queue *q,
 				   u64 value)
 {
-	if (XE_IOCTL_DBG(xe, value > XE_EXEC_QUEUE_PRIORITY_HIGH))
+	if (XE_IOCTL_DBG(xe, value > XE_EXEC_QUEUE_PRIORITY_REALTIME))
 		return -EINVAL;
 
 	if (XE_IOCTL_DBG(xe, value > xe_exec_queue_device_get_max_priority(xe)))

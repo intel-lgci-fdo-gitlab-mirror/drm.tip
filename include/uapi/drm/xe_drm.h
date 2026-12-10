@@ -1362,7 +1362,8 @@ struct drm_xe_vm_get_property {
  * generic &struct drm_xe_ext_set_property:
  *
  *  - %DRM_XE_EXEC_QUEUE_SET_PROPERTY_PRIORITY - set the queue priority.
- *    CAP_SYS_NICE is required to set a value above normal.
+ *    Valid values are 0 (low), 1 (normal, default), 2 (high) and 3
+ *    (realtime). CAP_SYS_NICE is required to set a value above normal.
  *  - %DRM_XE_EXEC_QUEUE_SET_PROPERTY_TIMESLICE - set the queue timeslice
  *    duration in microseconds.
  *  - %DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE - set the type of PXP session
