@@ -458,21 +458,19 @@ intel_plane_copy_uapi_plane_damage(struct intel_plane_state *new_plane_state,
 		*damage = drm_plane_state_src(&new_uapi_plane_state->uapi);
 }
 
-static bool
+static void
 intel_plane_colorop_replace_blob(struct intel_plane_state *plane_state,
 				 struct intel_colorop *intel_colorop,
 				 struct drm_property_blob *blob)
 {
 	if (intel_colorop->id == INTEL_PLANE_CB_CSC)
-		return drm_property_replace_blob(&plane_state->hw.ctm, blob);
+		drm_property_replace_blob(&plane_state->hw.ctm, blob);
 	else if (intel_colorop->id == INTEL_PLANE_CB_PRE_CSC_LUT)
-		return	drm_property_replace_blob(&plane_state->hw.degamma_lut, blob);
+		drm_property_replace_blob(&plane_state->hw.degamma_lut, blob);
 	else if (intel_colorop->id == INTEL_PLANE_CB_POST_CSC_LUT)
-		return drm_property_replace_blob(&plane_state->hw.gamma_lut, blob);
+		drm_property_replace_blob(&plane_state->hw.gamma_lut, blob);
 	else if (intel_colorop->id == INTEL_PLANE_CB_3DLUT)
-		return	drm_property_replace_blob(&plane_state->hw.lut_3d, blob);
-
-	return false;
+		drm_property_replace_blob(&plane_state->hw.lut_3d, blob);
 }
 
 static u32
@@ -514,17 +512,13 @@ fixedmatrix_colorop_to_range(enum drm_colorop_fixed_matrix_type fm_type)
 static void
 intel_plane_color_copy_uapi_to_hw_state(struct intel_atomic_state *state,
 					struct intel_plane_state *plane_state,
-					const struct intel_plane_state *from_plane_state,
-					struct intel_crtc *crtc)
+					const struct intel_plane_state *from_plane_state)
 {
 	struct drm_colorop *iter_colorop, *colorop;
 	struct drm_colorop_state *new_colorop_state;
 	struct intel_colorop *intel_colorop;
 	struct drm_property_blob *blob;
-	struct intel_crtc_state *new_crtc_state = state ?
-		intel_atomic_get_new_crtc_state(state, crtc) : NULL;
 	enum drm_colorop_fixed_matrix_type fm_type;
-	bool changed = false;
 	int i = 0;
 
 	if (!state)
@@ -548,17 +542,14 @@ intel_plane_color_copy_uapi_to_hw_state(struct intel_atomic_state *state,
 				} else {
 					blob = new_colorop_state->bypass ?
 						NULL : new_colorop_state->data;
-					changed |= intel_plane_colorop_replace_blob(plane_state,
-									    intel_colorop,
-									    blob);
+					intel_plane_colorop_replace_blob(plane_state,
+									 intel_colorop,
+									 blob);
 				}
 			}
 		}
 		iter_colorop = iter_colorop->next;
 	}
-
-	if (new_crtc_state && changed)
-		new_crtc_state->need_plane_color_dsb_space = true;
 }
 
 void intel_plane_copy_uapi_to_hw_state(struct intel_atomic_state *state,
@@ -591,7 +582,7 @@ void intel_plane_copy_uapi_to_hw_state(struct intel_atomic_state *state,
 	plane_state->uapi.src = drm_plane_state_src(&from_plane_state->uapi);
 	plane_state->uapi.dst = drm_plane_state_dest(&from_plane_state->uapi);
 
-	intel_plane_color_copy_uapi_to_hw_state(state, plane_state, from_plane_state, crtc);
+	intel_plane_color_copy_uapi_to_hw_state(state, plane_state, from_plane_state);
 }
 
 static void intel_plane_y_copy_hw_state(struct intel_plane_state *y_plane_state,
@@ -842,6 +833,11 @@ static int intel_plane_atomic_calc_changes(const struct intel_crtc_state *old_cr
 	if ((visible && !was_visible) ||
 	    new_plane_state->force_black != old_plane_state->force_black)
 		new_plane_state->uapi.color_mgmt_changed = true;
+
+	if (new_plane_state->uapi.color_mgmt_changed &&
+	    (new_plane_state->hw.degamma_lut || new_plane_state->hw.gamma_lut ||
+	     new_plane_state->hw.ctm || new_plane_state->hw.lut_3d))
+		new_crtc_state->need_plane_color_dsb_space = true;
 
 	drm_dbg_atomic(display->drm,
 		       "[CRTC:%d:%s] with [PLANE:%d:%s] visible %i -> %i, off %i, on %i, ms %i\n",
