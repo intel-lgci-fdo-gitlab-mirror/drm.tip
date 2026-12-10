@@ -226,4 +226,8 @@ void displayid_iter_end(struct displayid_iter *iter);
 u8 displayid_version(const struct displayid_iter *iter);
 u8 displayid_primary_use(const struct displayid_iter *iter);
 
+bool displayid_is_block(const struct displayid_block *block,
+			const struct displayid_iter *iter,
+			enum displayid_data_block_id data_block_id);
+
 #endif
