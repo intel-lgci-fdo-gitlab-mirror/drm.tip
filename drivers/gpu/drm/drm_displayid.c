@@ -202,3 +202,46 @@ u8 displayid_primary_use(const struct displayid_iter *iter)
 {
 	return iter->primary_use;
 }
+
+static bool displayid_data_block_id_is_v1(enum displayid_data_block_id data_block_id)
+{
+	switch (data_block_id) {
+	case DATA_BLOCK_PRODUCT_ID ... DATA_BLOCK_TILED_DISPLAY:
+	case DATA_BLOCK_VENDOR_SPECIFIC:
+	case DATA_BLOCK_CTA:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static bool displayid_data_block_id_is_v2(enum displayid_data_block_id data_block_id)
+{
+	switch (data_block_id) {
+	case DATA_BLOCK_2_PRODUCT_ID ... DATA_BLOCK_2_TYPE_10_FORMULA_TIMING:
+	case DATA_BLOCK_2_VENDOR_SPECIFIC:
+	case DATA_BLOCK_2_CTA_DISPLAY_ID:
+		return true;
+	default:
+		return false;
+	}
+}
+
+/*
+ * Return true if the block is data_block_id, taking DisplayID structure version
+ * from iter into account.
+ *
+ * This needs to be aware that DATA_BLOCK_CTA == DATA_BLOCK_2_CTA_DISPLAY_ID.
+ */
+bool displayid_is_block(const struct displayid_block *block,
+			const struct displayid_iter *iter,
+			enum displayid_data_block_id data_block_id)
+{
+	if (block->tag != data_block_id)
+		return false;
+
+	if (displayid_version(iter) < DISPLAY_ID_STRUCTURE_VER_20)
+		return displayid_data_block_id_is_v1(data_block_id);
+	else
+		return displayid_data_block_id_is_v2(data_block_id);
+}
