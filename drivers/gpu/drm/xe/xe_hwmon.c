@@ -596,7 +596,8 @@ static struct xe_reg xe_hwmon_get_reg(struct xe_hwmon *hwmon, enum xe_hwmon_reg 
 		else if (channel == FAN_2)
 			return BMG_FAN_2_SPEED;
 		else if (channel == FAN_3)
-			return BMG_FAN_3_SPEED;
+			return (xe->info.platform == XE_CRESCENTISLAND) ? CRI_FAN_3_SPEED :
+				BMG_FAN_3_SPEED;
 		break;
 	default:
 		drm_warn(&xe->drm, "Unknown xe hwmon reg id: %d\n", hwmon_reg);
@@ -2638,7 +2639,8 @@ static int xe_hwmon_get_pwm_from_pmt(struct xe_hwmon *hwmon, int channel, long *
 
 	lockdep_assert_held(&hwmon->hwmon_lock);
 
-	if (hwmon->xe->info.platform != XE_BATTLEMAGE)
+	if (!(hwmon->xe->info.platform == XE_BATTLEMAGE ||
+	      hwmon->xe->info.platform == XE_CRESCENTISLAND))
 		return -EOPNOTSUPP;
 
 	ret = xe_vsec_get_guid(hwmon->xe, &guid);
@@ -2689,6 +2691,7 @@ xe_hwmon_pwm_read(struct xe_hwmon *hwmon, u32 attr, int channel, long *val)
 	case hwmon_pwm_input:
 		switch (hwmon->xe->info.platform) {
 		case XE_BATTLEMAGE:
+		case XE_CRESCENTISLAND:
 			if (fi->pwm_enable_mode == XE_FAN_PWM_UNINITIALIZED)
 				ret = -ENODATA;
 			else
