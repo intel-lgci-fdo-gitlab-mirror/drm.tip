@@ -8,6 +8,7 @@
 #include <linux/sched/clock.h>
 
 #include <drm/drm_managed.h>
+#include <generated/xe_device_wa_oob.h>
 
 #include "display/xe_display.h"
 #include "regs/xe_irq_regs.h"
@@ -26,6 +27,7 @@
 #include "xe_sriov.h"
 #include "xe_sysctrl.h"
 #include "xe_tile.h"
+#include "xe_wa.h"
 
 /*
  * Interrupt registers for a unit are always consecutive and ordered
@@ -211,7 +213,8 @@ void xe_irq_enable_hwe(struct xe_gt *gt)
 			xe_mmio_write32(mmio, CCS2_CCS3_INTR_MASK, val);
 	}
 
-	if (xe_gt_is_media_type(gt) || MEDIA_VER(xe) < 13) {
+	if (xe_gt_is_media_type(gt) ||
+	    (MEDIA_VER(xe) < 13 && !XE_DEVICE_WA(xe, 14028632488))) {
 		u32 vcs_fuse_mask = xe_hw_engine_mask_per_class(gt, XE_ENGINE_CLASS_VIDEO_DECODE);
 		u32 vecs_fuse_mask = xe_hw_engine_mask_per_class(gt, XE_ENGINE_CLASS_VIDEO_ENHANCE);
 		u32 other_fuse_mask = xe_hw_engine_mask_per_class(gt, XE_ENGINE_CLASS_OTHER);
