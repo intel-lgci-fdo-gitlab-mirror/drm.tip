@@ -2459,6 +2459,11 @@ void icl_link_nv12_planes(struct intel_plane_state *uv_plane_state,
 
 	y_plane_state->ctl |= PLANE_CTL_YUV420_Y_PLANE;
 
+	y_plane_state->color_ctl &= ~(PLANE_COLOR_PRE_CSC_GAMMA_ENABLE |
+				      PLANE_COLOR_PLANE_CSC_ENABLE |
+				      PLANE_COLOR_POST_CSC_GAMMA_MULTSEG_ENABLE);
+	y_plane_state->color_ctl |= PLANE_COLOR_PLANE_GAMMA_DISABLE;
+
 	if (icl_is_hdr_plane(display, uv_plane->id)) {
 		switch (y_plane->id) {
 		case PLANE_7:
