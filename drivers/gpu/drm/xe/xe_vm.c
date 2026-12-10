@@ -1368,7 +1368,14 @@ static void xe_vma_destroy(struct xe_vma *vma, struct dma_fence *fence)
 	}
 
 	xe_vm_assert_held(vm);
-	if (fence) {
+	/*
+	 * BO VMAs already have the unbind / TLB-invalidation fence(s) attached
+	 * to the BO's dma_resv, so TTM will keep the backing store alive until
+	 * the GPU is done. Destroy BO VMAs synchronously so the VMA's BO
+	 * reference does not race with userspace waiting on the unbind fence
+	 * and calling GEM_CLOSE.
+	 */
+	if (fence && !bo) {
 		int ret = dma_fence_add_callback(fence, &vma->destroy_cb,
 						 vma_destroy_cb);
 

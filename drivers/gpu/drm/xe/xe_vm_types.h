@@ -128,7 +128,7 @@ struct xe_vma {
 	union {
 		/** @destroy_cb: callback to destroy VMA when unbind job is done */
 		struct dma_fence_cb destroy_cb;
-		/** @destroy_work: worker to destroy this BO */
+		/** @destroy_work: worker to destroy non-BO VMA */
 		struct work_struct destroy_work;
 	};
 
