@@ -1007,6 +1007,9 @@ static int plane_atomic_check(struct intel_atomic_state *state,
 					  new_primary_crtc_plane_state,
 					  crtc);
 
+	new_plane_state->uapi.color_mgmt_changed =
+		new_primary_crtc_plane_state->uapi.color_mgmt_changed;
+
 	new_plane_state->uapi.visible = false;
 	if (!new_crtc_state)
 		return 0;
