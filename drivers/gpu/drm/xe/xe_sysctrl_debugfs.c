@@ -472,6 +472,20 @@ static const struct file_operations xe_sysctrl_mailbox_fops = {
 	.release = single_release,
 };
 
+static int xe_sysctrl_ocode_status_show(struct seq_file *m, void *data)
+{
+	struct xe_device *xe = m->private;
+	bool ready;
+
+	scoped_guard(xe_pm_runtime, xe)
+		ready = xe_sysctrl_is_oobmsm_fw_ready(xe);
+
+	seq_printf(m, "status: %s\n", ready ? "RUNNING" : "NOT_RUNNING");
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(xe_sysctrl_ocode_status);
+
 /**
  * xe_sysctrl_debugfs_register - Register debugfs entries for System Controller
  * @sc: xe_sysctrl instance
@@ -497,4 +511,7 @@ void xe_sysctrl_debugfs_register(struct xe_sysctrl *sc, struct dentry *parent)
 
 	xe_sysctrl_register_entry(root, &sc->debugfs.mailbox, sc, "mailbox", 0, 0,
 				  &xe_sysctrl_mailbox_fops);
+
+	debugfs_create_file("ocode_status", 0444, root, sc_to_xe(sc),
+			    &xe_sysctrl_ocode_status_fops);
 }
