@@ -7559,7 +7559,7 @@ commit_dsb_max_cmds(const struct intel_crtc_state *crtc_state)
 	 * ~4913 registers for 3DLUT
 	 * ~200 color registers * 3 HDR planes
 	 */
-	if (crtc_state->plane_color_changed)
+	if (crtc_state->need_plane_color_dsb_space)
 		return 8192;
 	else
 		return 1024;

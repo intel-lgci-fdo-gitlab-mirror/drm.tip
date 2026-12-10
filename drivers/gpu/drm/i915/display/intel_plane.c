@@ -558,7 +558,7 @@ intel_plane_color_copy_uapi_to_hw_state(struct intel_atomic_state *state,
 	}
 
 	if (new_crtc_state && changed)
-		new_crtc_state->plane_color_changed = true;
+		new_crtc_state->need_plane_color_dsb_space = true;
 }
 
 void intel_plane_copy_uapi_to_hw_state(struct intel_atomic_state *state,

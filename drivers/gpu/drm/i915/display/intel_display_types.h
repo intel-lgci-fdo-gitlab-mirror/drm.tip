@@ -1461,8 +1461,8 @@ struct intel_crtc_state {
 		u8 lfps_half_cycle_num_of_syms;
 	} alpm_state;
 
-	/* to track changes in plane color blocks */
-	bool plane_color_changed;
+	/* commit DSB needs room for plane LUT/CSC writes */
+	bool need_plane_color_dsb_space;
 };
 
 enum intel_pipe_crc_source {
