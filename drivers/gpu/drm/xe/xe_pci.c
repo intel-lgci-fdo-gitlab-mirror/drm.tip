@@ -840,7 +840,9 @@ static int xe_info_init_early(struct xe_device *xe,
 	xe->info.has_i2c = desc->has_i2c;
 	xe->info.has_llc = desc->has_llc;
 	xe->info.has_mert = desc->has_mert;
-	xe->info.has_page_reclaim_hw_assist = desc->has_page_reclaim_hw_assist;
+	xe->info.has_page_reclaim_hw_assist =
+		xe_configfs_primary_gt_allowed(to_pci_dev(xe->drm.dev)) &&
+		desc->has_page_reclaim_hw_assist;
 	xe->info.has_pm_pme = desc->has_pm_pme;
 	xe->info.has_pre_prod_wa = desc->has_pre_prod_wa;
 	xe->info.has_pt_mirror = desc->has_pt_mirror;

@@ -100,6 +100,8 @@ struct xe_tlb_inval {
 	struct xe_device *xe;
 	/** @ops: TLB invalidation ops */
 	const struct xe_tlb_inval_ops *ops;
+	/** @id: Index in the device's TLB invalidations */
+	u8 id;
 	/** @tlb_inval.seqno: TLB invalidation seqno, protected by CT lock */
 #define TLB_INVALIDATION_SEQNO_MAX	0x100000
 #define TLB_INVALIDATION_SEQNO_INVALID	TLB_INVALIDATION_SEQNO_MAX

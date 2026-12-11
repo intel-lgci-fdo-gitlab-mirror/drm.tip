@@ -16,6 +16,7 @@ struct xe_guc;
 struct xe_vm;
 
 int xe_gt_tlb_inval_init_early(struct xe_gt *gt);
+u32 xe_tlb_inval_gt_mask(struct xe_device *xe);
 
 int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *xe,
 			     struct workqueue_struct *timeout_wq,

@@ -48,6 +48,7 @@ struct xe_i2c;
 struct xe_mmio_gem;
 struct xe_pat_ops;
 struct xe_pxp;
+struct xe_tlb_inval;
 struct xe_ttm_stolen_mgr;
 struct xe_vram_region;
 
@@ -86,6 +87,9 @@ enum xe_page_size_alloc_ctrl_mode {
  * structures should use the per-platform xe->info.max_gt_per_tile instead.
  */
 #define XE_MAX_GT_PER_TILE 2
+
+/* Most TLB invalidations of a device: one per GT */
+#define XE_MAX_TLB_INVAL	(XE_MAX_TILES_PER_DEVICE * XE_MAX_GT_PER_TILE)
 
 #define XE_MAX_ASID	(BIT(20))
 
@@ -611,6 +615,14 @@ struct xe_device {
 
 	/** @cpu_bind: CPU bind object */
 	struct xe_cpu_bind *cpu_bind;
+
+	/** @tlb_inval: TLB invalidations of the device */
+	struct {
+		/** @tlb_inval.list: The TLB invalidations, indexed by their id */
+		struct xe_tlb_inval *list[XE_MAX_TLB_INVAL];
+		/** @tlb_inval.count: Number of TLB invalidations */
+		u8 count;
+	} tlb_inval;
 
 	/** @atomic_svm_timeslice_ms: Atomic SVM fault timeslice MS */
 	u32 atomic_svm_timeslice_ms;

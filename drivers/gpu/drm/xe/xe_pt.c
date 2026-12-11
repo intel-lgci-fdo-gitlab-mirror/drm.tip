@@ -2805,16 +2805,10 @@ xe_pt_update_ops_run(struct xe_device *xe, struct xe_vma_ops *vops)
 		for_each_tlb_inval(q, i) {
 			struct xe_dep_scheduler *dep_scheduler =
 				q->tlb_inval[i].dep_scheduler;
-			struct xe_tile *tile =
-				&xe->tiles[i / XE_MAX_GT_PER_TILE];
-			struct xe_vm_pgtable_update_ops *pt_update_ops =
-				&vops->pt_update_ops[tile->id];
-			struct xe_page_reclaim_list *prl = &pt_update_ops->prl;
+			struct xe_tlb_inval *tlb_inval = xe->tlb_inval.list[i];
 			struct xe_tlb_inval_job *ijob;
-			struct xe_gt *gt = i % XE_MAX_GT_PER_TILE ?
-				tile->media_gt : tile->primary_gt;
 
-			ijob = xe_tlb_inval_job_create(q, &gt->tlb_inval,
+			ijob = xe_tlb_inval_job_create(q, tlb_inval,
 						       dep_scheduler,
 						       vm, vops->start,
 						       vops->last, i);
@@ -2824,14 +2818,25 @@ xe_pt_update_ops_run(struct xe_device *xe, struct xe_vma_ops *vops)
 			}
 
 			update.ijobs[i] = ijob;
+		}
 
-			/*
-			 * Only add page reclaim for the primary GT. Media GT
-			 * does not have any PPC to flush, so enabling the PPC
-			 * flush bit for media is effectively a NOP and provides
-			 * no performance benefit nor interfere with primary GT.
-			 */
-			if (xe_page_reclaim_list_valid(prl)) {
+		/*
+		 * Only add page reclaim for the primary GT. Media GT
+		 * does not have any PPC to flush, so enabling the PPC
+		 * flush bit for media is effectively a NOP and provides
+		 * no performance benefit nor interfere with primary GT.
+		 */
+		for_each_tile(tile, xe, j) {
+			struct xe_page_reclaim_list *prl =
+				&vops->pt_update_ops[j].prl;
+			struct xe_tlb_inval_job *ijob;
+
+			if (!xe_page_reclaim_list_valid(prl))
+				continue;
+
+			/* Skip if no job was created for the primary GT */
+			ijob = update.ijobs[tile->primary_gt->tlb_inval.id];
+			if (ijob) {
 				xe_tlb_inval_job_add_page_reclaim(ijob, prl);
 				/* Release ref from alloc, job will now handle it */
 				xe_page_reclaim_list_invalidate(prl);
