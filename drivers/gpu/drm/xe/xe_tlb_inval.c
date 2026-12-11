@@ -166,19 +166,23 @@ static void primelockdep(struct xe_tlb_inval *tlb_inval)
 }
 
 /**
- * xe_gt_tlb_inval_init_early() - Initialize TLB invalidation state
- * @gt: GT structure
+ * xe_tlb_inval_init_common() - Initialize TLB invalidation state
+ * @tlb_inval: TLB invalidation state, its backend @ops and @private set
+ * @xe: The xe device
+ * @timeout_wq: Workqueue for the fence timeouts
+ * @job_wq_name: Name of its job workqueue
  *
- * Initialize TLB invalidation state, purely software initialization, should
- * be called once during driver load.
+ * Initialize the software state required for TLB invalidation.
  *
- * Return: 0 on success, negative error code on error.
+ * Return: 0 on success, negative error code on failure.
  */
-int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
+int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *xe,
+			     struct workqueue_struct *timeout_wq,
+			     const char *job_wq_name)
 {
-	struct xe_device *xe = gt_to_xe(gt);
-	struct xe_tlb_inval *tlb_inval = &gt->tlb_inval;
 	int err;
+
+	xe_assert(xe, tlb_inval->ops);
 
 	tlb_inval->xe = xe;
 	tlb_inval->seqno = 1;
@@ -194,19 +198,36 @@ int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
 	primelockdep(tlb_inval);
 
 	tlb_inval->job_wq = drmm_alloc_ordered_workqueue(&xe->drm,
-							 "gt-tbl-inval-job-wq",
+							 job_wq_name,
 							 WQ_MEM_RECLAIM);
 	if (IS_ERR(tlb_inval->job_wq))
 		return PTR_ERR(tlb_inval->job_wq);
 
-	tlb_inval->timeout_wq = gt->ordered_wq;
+	tlb_inval->timeout_wq = timeout_wq;
 	if (IS_ERR(tlb_inval->timeout_wq))
 		return PTR_ERR(tlb_inval->timeout_wq);
+
+	return drmm_add_action_or_reset(&xe->drm, tlb_inval_fini, tlb_inval);
+}
+
+/**
+ * xe_gt_tlb_inval_init_early() - Initialize TLB invalidation state
+ * @gt: GT structure
+ *
+ * Initialize TLB invalidation state, purely software initialization, should
+ * be called once during driver load.
+ *
+ * Return: 0 on success, negative error code on error.
+ */
+int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
+{
+	struct xe_tlb_inval *tlb_inval = &gt->tlb_inval;
 
 	/* XXX: Blindly setting up backend to GuC */
 	xe_guc_tlb_inval_init_early(&gt->uc.guc, tlb_inval);
 
-	return drmm_add_action_or_reset(&xe->drm, tlb_inval_fini, tlb_inval);
+	return xe_tlb_inval_init_common(tlb_inval, gt_to_xe(gt), gt->ordered_wq,
+					 "gt-tlb-inval-job-wq");
 }
 
 /**
