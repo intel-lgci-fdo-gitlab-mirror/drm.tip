@@ -82,6 +82,14 @@ struct xe_tlb_inval_ops {
 	 * Return: Timeout delay for TLB invalidation in jiffies
 	 */
 	long (*timeout_delay)(struct xe_tlb_inval *tlb_inval);
+
+	/**
+	 * @timeout: Optional, called when fences time out, may sleep
+	 * @tlb_inval: TLB invalidation client
+	 * @seqno: Last timed out seqno
+	 * @seqno_recv: Last received seqno
+	 */
+	void (*timeout)(struct xe_tlb_inval *tlb_inval, int seqno, int seqno_recv);
 };
 
 /** struct xe_tlb_inval - TLB invalidation client (frontend) */

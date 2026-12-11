@@ -5,7 +5,6 @@
 
 #include <drm/drm_managed.h>
 
-#include "xe_devcoredump.h"
 #include "xe_device_types.h"
 #include "xe_force_wake.h"
 #include "xe_gt_stats.h"
@@ -30,12 +29,6 @@
  */
 
 #define FENCE_STACK_BIT		DMA_FENCE_FLAG_USER_BITS
-
-/* The frontend is only ever embedded in a GT */
-static struct xe_gt *tlb_inval_to_gt(struct xe_tlb_inval *tlb_inval)
-{
-	return container_of(tlb_inval, struct xe_gt, tlb_inval);
-}
 
 static void xe_tlb_inval_fence_fini(struct xe_tlb_inval_fence *fence)
 {
@@ -126,16 +119,11 @@ static void xe_tlb_inval_fence_timeout(struct work_struct *work)
 	seqno_recv = tlb_inval->seqno_recv;
 	spin_unlock_irq(&tlb_inval->pending_lock);
 
-	/*
-	 * Capture the GuC log and CT state so the firmware side of the hang
-	 * can be inspected; there is no queue or job to blame here. Must be
-	 * outside pending_lock as the capture takes sleeping locks, hence
-	 * @seqno_recv is sampled above while the lock is still held.
-	 */
+	/* The backend may sleep, hence @seqno_recv sampled under pending_lock */
 	if (timedout_seqno) {
-		xe_devcoredump_gt(tlb_inval_to_gt(tlb_inval),
-				  "TLB invalidation fence timeout, seqno=%d recv=%d",
-				  timedout_seqno, seqno_recv);
+		if (tlb_inval->ops->timeout)
+			tlb_inval->ops->timeout(tlb_inval, timedout_seqno,
+						seqno_recv);
 		xe_pm_runtime_put(xe);
 	}
 }
