@@ -20,6 +20,7 @@
 #include "xe_device_types.h"
 #include "xe_gt_sriov_printk.h"
 #include "xe_gt_sriov_pf_service.h"
+#include "xe_gt_sriov_vf_service.h"
 #include "xe_guc.h"
 #include "xe_guc_ct.h"
 #include "xe_guc_hxg_helpers.h"
@@ -691,12 +692,12 @@ static int relay_action_handler(struct xe_guc_relay *relay, u32 origin,
 	type = FIELD_GET(GUC_HXG_MSG_0_TYPE, msg[0]);
 	relay_assert(relay, guc_hxg_type_is_action(type));
 
-	if (IS_SRIOV_PF(relay_to_xe(relay))) {
-		if (type == GUC_HXG_TYPE_REQUEST)
+	if (type == GUC_HXG_TYPE_REQUEST) {
+		if (IS_SRIOV_PF(relay_to_xe(relay)))
 			ret = xe_gt_sriov_pf_service_process_request(gt, origin, msg, len,
 								     response, size);
 		else
-			ret = -EOPNOTSUPP;
+			ret = xe_gt_sriov_vf_service_process_request(gt, msg, len, response, size);
 	} else {
 		ret = -EOPNOTSUPP;
 	}
