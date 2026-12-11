@@ -10,12 +10,16 @@
 
 #include "xe_tlb_inval_types.h"
 
+struct xe_device;
 struct xe_gt;
 struct xe_guc;
 struct xe_vm;
 
 int xe_gt_tlb_inval_init_early(struct xe_gt *gt);
 
+int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *xe,
+			     struct workqueue_struct *timeout_wq,
+			     const char *job_wq_name);
 void xe_tlb_inval_reset(struct xe_tlb_inval *tlb_inval);
 int xe_tlb_inval_all(struct xe_tlb_inval *tlb_inval,
 		     struct xe_tlb_inval_fence *fence);
