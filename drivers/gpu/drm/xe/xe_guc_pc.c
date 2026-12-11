@@ -944,8 +944,12 @@ static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
 	 * we aren't expecting high power output across board
 	 *
 	 */
-	if (pc_needs_min_freq_change(pc) && min_freq < BMG_MIN_FREQ)
-		min_freq = BMG_MIN_FREQ;
+	if (pc_needs_min_freq_change(pc) && min_freq < BMG_MIN_FREQ) {
+		min_freq = min(BMG_MIN_FREQ, pc->rp0_freq);
+
+		if (max_freq < BMG_MIN_FREQ)
+			max_freq = min(BMG_MIN_FREQ, pc->rp0_freq);
+	}
 
 	if (max_freq != pc_get_max_freq(pc)) {
 		ret = pc_set_max_freq(pc, max_freq);
