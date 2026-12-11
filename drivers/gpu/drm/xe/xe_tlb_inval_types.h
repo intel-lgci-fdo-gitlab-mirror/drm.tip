@@ -174,11 +174,11 @@ struct xe_tlb_inval_fence {
 /**
  * struct xe_tlb_inval_batch - Batch of TLB invalidation fences
  *
- * Holds one fence per GT covered by a TLB invalidation request.
+ * Holds one fence per selected client covered by a TLB invalidation request.
  */
 struct xe_tlb_inval_batch {
-	/** @fence: per-GT TLB invalidation fences */
-	struct xe_tlb_inval_fence fence[XE_MAX_TILES_PER_DEVICE * XE_MAX_GT_PER_TILE];
+	/** @fence: per selected client TLB invalidation fences */
+	struct xe_tlb_inval_fence fence[XE_MAX_TLB_INVAL];
 	/** @num_fences: number of valid entries in @fence */
 	unsigned int num_fences;
 };

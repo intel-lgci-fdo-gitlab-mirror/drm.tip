@@ -1757,6 +1757,7 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
 
 	vm->size = 1ull << xe->info.va_bits;
 	vm->flags = flags;
+	vm->tlb_inval_mask = xe_tlb_inval_gt_mask(xe);
 
 	if (xef)
 		vm->xef = xe_file_get(xef);
@@ -1971,7 +1972,7 @@ static void xe_vm_close(struct xe_vm *vm)
 
 	if (!((vm->flags & XE_VM_FLAG_MIGRATION))) {
 		struct xe_tile *tile;
-		struct xe_gt *gt;
+		unsigned int i;
 		u8 id;
 
 		/* Wait for pending binds */
@@ -1984,8 +1985,8 @@ static void xe_vm_close(struct xe_vm *vm)
 				if (vm->pt_root[id])
 					xe_pt_clear(xe, vm->pt_root[id]);
 
-			for_each_gt(gt, xe, id)
-				xe_tlb_inval_vm(&gt->tlb_inval, vm);
+			for_each_vm_tlb_inval(vm, i)
+				xe_tlb_inval_vm(xe->tlb_inval.list[i], vm);
 		}
 	}
 
@@ -4638,7 +4639,7 @@ int xe_vm_invalidate_vma_submit(struct xe_vma *vma, struct xe_tlb_inval_batch *b
 
 	ret = xe_tlb_inval_range_tilemask_submit(xe, xe_vma_vm(vma)->usm.asid,
 						 xe_vma_start(vma), xe_vma_end(vma),
-						 tile_mask, batch);
+						 tile_mask, vm->tlb_inval_mask, batch);
 
 	/* WRITE_ONCE pairs with READ_ONCE in xe_vm_has_valid_gpu_mapping() */
 	WRITE_ONCE(vma->tile_invalidated, vma->tile_mask);
