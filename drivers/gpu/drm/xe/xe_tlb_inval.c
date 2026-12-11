@@ -5,6 +5,7 @@
 
 #include <drm/drm_managed.h>
 
+#include "xe_device.h"
 #include "xe_device_types.h"
 #include "xe_force_wake.h"
 #include "xe_gt_stats.h"
@@ -195,6 +196,10 @@ int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *x
 	if (IS_ERR(tlb_inval->timeout_wq))
 		return PTR_ERR(tlb_inval->timeout_wq);
 
+	xe_assert(xe, xe->tlb_inval.count < ARRAY_SIZE(xe->tlb_inval.list));
+	tlb_inval->id = xe->tlb_inval.count;
+	xe->tlb_inval.list[xe->tlb_inval.count++] = tlb_inval;
+
 	return drmm_add_action_or_reset(&xe->drm, tlb_inval_fini, tlb_inval);
 }
 
@@ -216,6 +221,24 @@ int xe_gt_tlb_inval_init_early(struct xe_gt *gt)
 
 	return xe_tlb_inval_init_common(tlb_inval, gt_to_xe(gt), gt->ordered_wq,
 					 "gt-tlb-inval-job-wq");
+}
+
+/**
+ * xe_tlb_inval_gt_mask() - Mask of the GTs' TLB invalidations
+ * @xe: The xe device
+ *
+ * Return: Mask of the ids of every GT's TLB invalidation.
+ */
+u32 xe_tlb_inval_gt_mask(struct xe_device *xe)
+{
+	u32 tlb_inval_mask = 0;
+	struct xe_gt *gt;
+	u8 id;
+
+	for_each_gt(gt, xe, id)
+		tlb_inval_mask |= BIT(gt->tlb_inval.id);
+
+	return tlb_inval_mask;
 }
 
 /**

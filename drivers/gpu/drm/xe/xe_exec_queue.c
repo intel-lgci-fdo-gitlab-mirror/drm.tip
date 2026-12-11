@@ -28,6 +28,7 @@
 #include "xe_macros.h"
 #include "xe_migrate.h"
 #include "xe_pm.h"
+#include "xe_tlb_inval.h"
 #include "xe_trace.h"
 #include "xe_uc_fw.h"
 #include "xe_vm.h"
@@ -166,38 +167,27 @@ static void __xe_exec_queue_free(struct xe_exec_queue *q)
 	kfree(q);
 }
 
-static int alloc_dep_schedulers(struct xe_device *xe, struct xe_exec_queue *q)
+static int alloc_dep_schedulers(struct xe_device *xe, struct xe_exec_queue *q,
+				u32 tlb_inval_mask)
 {
-	struct xe_tile *tile;
-	int i = 0, j;
-	u8 id;
+	unsigned int i;
 
-	for_each_tile(tile, xe, id) {
-		for (j = 0; j < (XE_EXEC_QUEUE_TLB_INVAL_MEDIA_GT + 1); ++j, ++i) {
-			struct xe_dep_scheduler *dep_scheduler;
-			struct xe_gt *gt;
-			struct workqueue_struct *wq;
+	for (i = 0; i < XE_EXEC_QUEUE_TLB_INVAL_COUNT; i++) {
+		struct xe_tlb_inval *tlb_inval = xe->tlb_inval.list[i];
+		struct xe_dep_scheduler *dep_scheduler;
 
-			if (j == XE_EXEC_QUEUE_TLB_INVAL_PRIMARY_GT)
-				gt = tile->primary_gt;
-			else
-				gt = tile->media_gt;
-
-			if (!gt)
-				continue;
-
-			wq = gt->tlb_inval.job_wq;
+		if (!(tlb_inval_mask & BIT(i)))
+			continue;
 
 #define MAX_TLB_INVAL_JOBS	16	/* Picking a reasonable value */
-			dep_scheduler = xe_dep_scheduler_create(xe, wq, q->name,
-								MAX_TLB_INVAL_JOBS);
-			if (IS_ERR(dep_scheduler))
-				return PTR_ERR(dep_scheduler);
-
-			q->tlb_inval[i].dep_scheduler = dep_scheduler;
-		}
-	}
+		dep_scheduler = xe_dep_scheduler_create(xe, tlb_inval->job_wq,
+							q->name, MAX_TLB_INVAL_JOBS);
 #undef MAX_TLB_INVAL_JOBS
+		if (IS_ERR(dep_scheduler))
+			return PTR_ERR(dep_scheduler);
+
+		q->tlb_inval[i].dep_scheduler = dep_scheduler;
+	}
 
 	return 0;
 }
@@ -247,7 +237,7 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_NORMAL;
 
 	if (q->flags & (EXEC_QUEUE_FLAG_MIGRATE | EXEC_QUEUE_FLAG_VM)) {
-		err = alloc_dep_schedulers(xe, q);
+		err = alloc_dep_schedulers(xe, q, xe_tlb_inval_gt_mask(xe));
 		if (err) {
 			__xe_exec_queue_free(q);
 			return ERR_PTR(err);
