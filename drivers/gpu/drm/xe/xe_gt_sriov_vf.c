@@ -1013,7 +1013,17 @@ void xe_gt_sriov_vf_migrated_event_handler(struct xe_gt *gt)
 	vf_start_migration_recovery(gt);
 }
 
-static bool vf_is_negotiated(struct xe_gt *gt, u16 major, u16 minor)
+/**
+ * xe_gt_sriov_vf_is_negotiated() - Check if the VF/PF ABI version is supported.
+ * @gt: the &xe_gt
+ * @major: the major version of the VF/PF ABI
+ * @minor: the minor version of the VF/PF ABI
+ *
+ * This function is for VF use only.
+ *
+ * Return: true if the negotiated VF/PF ABI version supports @major.@minor.
+ */
+bool xe_gt_sriov_vf_is_negotiated(struct xe_gt *gt, u16 major, u16 minor)
 {
 	struct xe_device *xe = gt_to_xe(gt);
 
@@ -1067,7 +1077,7 @@ static int vf_query_runtime_info(struct xe_gt *gt)
 	xe_gt_assert(gt, limit);
 
 	/* this is part of the 1.0 PF/VF ABI */
-	if (!vf_is_negotiated(gt, 1, 0))
+	if (!xe_gt_sriov_vf_is_negotiated(gt, 1, 0))
 		return -ENOPKG;
 
 	request[0] = FIELD_PREP(GUC_HXG_MSG_0_ORIGIN, GUC_HXG_ORIGIN_HOST) |

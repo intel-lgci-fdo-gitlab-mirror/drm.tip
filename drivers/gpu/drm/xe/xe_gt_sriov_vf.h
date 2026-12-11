@@ -21,6 +21,7 @@ void xe_gt_sriov_vf_guc_versions(struct xe_gt *gt,
 int xe_gt_sriov_vf_query_config(struct xe_gt *gt);
 void xe_gt_sriov_vf_check_multi_queue(struct xe_gt *gt);
 int xe_gt_sriov_vf_connect(struct xe_gt *gt);
+bool xe_gt_sriov_vf_is_negotiated(struct xe_gt *gt, u16 major, u16 minor);
 int xe_gt_sriov_vf_query_runtime(struct xe_gt *gt);
 void xe_gt_sriov_vf_migrated_event_handler(struct xe_gt *gt);
 
