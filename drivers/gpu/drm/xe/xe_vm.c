@@ -1733,7 +1733,8 @@ static void xe_vm_init_prove_locking(struct xe_device *xe, struct xe_vm *vm)
 	up_read(&vm->exec_queues.lock);
 }
 
-struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
+static struct xe_vm *__xe_vm_create(struct xe_device *xe, u32 flags,
+				    u32 tlb_inval_mask, struct xe_file *xef)
 {
 	struct drm_gem_object *vm_resv_obj;
 	struct xe_validation_ctx ctx;
@@ -1757,7 +1758,7 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
 
 	vm->size = 1ull << xe->info.va_bits;
 	vm->flags = flags;
-	vm->tlb_inval_mask = xe_tlb_inval_gt_mask(xe);
+	vm->tlb_inval_mask = tlb_inval_mask;
 
 	if (xef)
 		vm->xef = xe_file_get(xef);
@@ -1952,6 +1953,30 @@ err_no_resv:
 	if (flags & XE_VM_FLAG_LR_MODE)
 		xe_pm_runtime_put(xe);
 	return ERR_PTR(err);
+}
+
+struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
+{
+	return __xe_vm_create(xe, flags, xe_tlb_inval_gt_mask(xe), xef);
+}
+
+/**
+ * xe_vm_create_tlb_inval() - Create a VM with its own TLB invalidations
+ * @xe: The xe device
+ * @flags: VM creation flags
+ * @tlb_inval_mask: Mask of the TLB invalidations caching the page tables
+ *
+ * Same as xe_vm_create() for a kernel VM, but with its own TLB invalidations.
+ *
+ * Return: The VM on success, ERR_PTR on failure.
+ */
+struct xe_vm *xe_vm_create_tlb_inval(struct xe_device *xe, u32 flags,
+				     u32 tlb_inval_mask)
+{
+	xe_assert(xe, tlb_inval_mask);
+	xe_assert(xe, !(tlb_inval_mask & ~xe_tlb_inval_all_mask(xe)));
+
+	return __xe_vm_create(xe, flags, tlb_inval_mask, NULL);
 }
 
 static void xe_vm_close(struct xe_vm *vm)
