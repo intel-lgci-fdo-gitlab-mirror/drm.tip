@@ -236,7 +236,7 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
 	else
 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_NORMAL;
 
-	if (q->flags & (EXEC_QUEUE_FLAG_MIGRATE | EXEC_QUEUE_FLAG_VM)) {
+	if (q->flags & EXEC_QUEUE_FLAG_MIGRATE) {
 		err = alloc_dep_schedulers(xe, q, xe_tlb_inval_gt_mask(xe));
 		if (err) {
 			__xe_exec_queue_free(q);
@@ -644,6 +644,9 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
 		int err = drm_syncobj_create(&q->ufence_syncobj,
 					     DRM_SYNCOBJ_CREATE_SIGNALED,
 					     NULL);
+		/* VM bind queues take their VM's TLB invalidations */
+		if (!err && (flags & EXEC_QUEUE_FLAG_VM))
+			err = alloc_dep_schedulers(xe, q, user_vm->tlb_inval_mask);
 		if (err) {
 			xe_exec_queue_put(q);
 			return ERR_PTR(err);

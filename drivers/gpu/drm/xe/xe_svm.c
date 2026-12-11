@@ -289,7 +289,7 @@ static void xe_svm_invalidate(struct drm_gpusvm *gpusvm,
 	xe_device_wmb(xe);
 
 	err = xe_tlb_inval_range_tilemask_submit(xe, vm->usm.asid, adj_start, adj_end,
-						 tile_mask, &batch);
+						 tile_mask, vm->tlb_inval_mask, &batch);
 	if (!WARN_ON_ONCE(err))
 		xe_tlb_inval_batch_wait(&batch);
 

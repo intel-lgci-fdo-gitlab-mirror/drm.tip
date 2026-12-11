@@ -622,6 +622,20 @@ void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch)
 	batch->num_fences = 0;
 }
 
+/* Corresponding tiles to what tlb_inval caches */
+static u8 tlb_inval_tile_mask(struct xe_device *xe, struct xe_tlb_inval *tlb_inval)
+{
+	struct xe_tile *tile;
+	u8 id;
+
+	for_each_tile(tile, xe, id)
+		if ((tile->primary_gt && tlb_inval == &tile->primary_gt->tlb_inval) ||
+		    (tile->media_gt && tlb_inval == &tile->media_gt->tlb_inval))
+			return BIT(id);
+
+	return GENMASK(xe->info.tile_count - 1, 0);
+}
+
 /**
  * xe_tlb_inval_range_tilemask_submit() - Submit TLB invalidations for an
  * address range on a tile mask
@@ -629,10 +643,12 @@ void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch)
  * @asid: Address space ID
  * @start: start address
  * @end: end address
- * @tile_mask: mask for which gt's issue tlb invalidation
+ * @tile_mask: Tiles whose page tables changed
+ * @tlb_inval_mask: Mask of the TLB invalidations caching the page tables
  * @batch: Batch of tlb invalidate fences
  *
- * Issue a range based TLB invalidation for gt's in tilemask
+ * Issue a range based TLB invalidation for each of @tlb_inval_mask
+ * caching a tile of @tile_mask.
  * If the function returns an error, there is no need to call
  * xe_tlb_inval_batch_wait() on @batch.
  *
@@ -640,40 +656,28 @@ void xe_tlb_inval_batch_wait(struct xe_tlb_inval_batch *batch)
  */
 int xe_tlb_inval_range_tilemask_submit(struct xe_device *xe, u32 asid,
 				       u64 start, u64 end, u8 tile_mask,
+				       u32 tlb_inval_mask,
 				       struct xe_tlb_inval_batch *batch)
 {
 	struct xe_tlb_inval_fence *fence = &batch->fence[0];
-	struct xe_tile *tile;
 	u32 fence_id = 0;
-	u8 id;
+	unsigned int i;
 	int err = 0;
 
 	batch->num_fences = 0;
 	if (!tile_mask)
 		return 0;
 
-	for_each_tile(tile, xe, id) {
-		if (!(tile_mask & BIT(id)))
+	for (i = 0; i < XE_MAX_TLB_INVAL; i++) {
+		struct xe_tlb_inval *tlb_inval = xe->tlb_inval.list[i];
+
+		if (!(tlb_inval_mask & BIT(i)) ||
+		    !(tlb_inval_tile_mask(xe, tlb_inval) & tile_mask))
 			continue;
 
-		xe_tlb_inval_fence_init(&tile->primary_gt->tlb_inval,
-					&fence[fence_id], true);
+		xe_tlb_inval_fence_init(tlb_inval, &fence[fence_id], true);
 
-		err = xe_tlb_inval_range(&tile->primary_gt->tlb_inval,
-					 &fence[fence_id], start, end,
-					 asid, NULL);
-		if (err)
-			goto wait;
-		++fence_id;
-
-		if (!tile->media_gt)
-			continue;
-
-		xe_tlb_inval_fence_init(&tile->media_gt->tlb_inval,
-					&fence[fence_id], true);
-
-		err = xe_tlb_inval_range(&tile->media_gt->tlb_inval,
-					 &fence[fence_id], start, end,
+		err = xe_tlb_inval_range(tlb_inval, &fence[fence_id], start, end,
 					 asid, NULL);
 		if (err)
 			goto wait;
