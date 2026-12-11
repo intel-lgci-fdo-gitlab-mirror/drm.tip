@@ -3637,10 +3637,8 @@ static struct dma_fence *ops_execute(struct xe_vm *vm,
 	if (!vm_ops_setup(vm, vops))
 		return ERR_PTR(-ENODATA);
 
-	if (!(vops->flags & XE_VMA_OPS_FLAG_SKIP_TLB_WAIT)) {
-		for_each_tlb_inval(vops->q, i)
-			++n_fence;
-	}
+	if (!(vops->flags & XE_VMA_OPS_FLAG_SKIP_TLB_WAIT))
+		n_fence += hweight32(vm->tlb_inval_mask);
 
 	fences = kzalloc_objs(*fences, n_fence);
 	if (!fences) {
@@ -3669,7 +3667,7 @@ static struct dma_fence *ops_execute(struct xe_vm *vm,
 
 	if (!(vops->flags & XE_VMA_OPS_FLAG_SKIP_TLB_WAIT)) {
 		xe_cpu_bind_job_lock(xe->cpu_bind, vops->q);
-		for_each_tlb_inval(vops->q, i)
+		for_each_vm_tlb_inval(vm, i)
 			fences[current_fence++] =
 				xe_exec_queue_tlb_inval_last_fence_get(vops->q,
 								       vm, i);

@@ -2133,11 +2133,9 @@ xe_pt_update_ops_rfence_interval(struct xe_vm_pgtable_update_ops *pt_update_ops,
 
 static int vma_reserve_fences(struct xe_device *xe, struct xe_vma *vma)
 {
-	int shift = xe_device_get_root_tile(xe)->media_gt ? 1 : 0;
-
 	if (!xe_vma_has_no_bo(vma) && !xe_vma_bo(vma)->vm)
 		return dma_resv_reserve_fences(xe_vma_bo(vma)->ttm.base.resv,
-					       xe->info.tile_count << shift);
+					       hweight32(xe_vma_vm(vma)->tlb_inval_mask));
 
 	return 0;
 }
@@ -2491,7 +2489,6 @@ static int __xe_pt_update_ops_prepare(struct xe_tile *tile,
 	struct xe_vm_pgtable_update_ops *pt_update_ops =
 		&vops->pt_update_ops[tile->id];
 	struct xe_vma_op *op;
-	int shift = tile->media_gt ? 1 : 0;
 	int err;
 
 	lockdep_assert_held(&vops->vm->lock);
@@ -2500,7 +2497,7 @@ static int __xe_pt_update_ops_prepare(struct xe_tile *tile,
 	xe_pt_update_ops_init(pt_update_ops);
 
 	err = dma_resv_reserve_fences(xe_vm_resv(vops->vm),
-				      tile_to_xe(tile)->info.tile_count << shift);
+				      hweight32(vops->vm->tlb_inval_mask));
 	if (err)
 		return err;
 
@@ -2802,7 +2799,7 @@ xe_pt_update_ops_run(struct xe_device *xe, struct xe_vma_ops *vops)
 #endif
 
 	if (needs_invalidation) {
-		for_each_tlb_inval(q, i) {
+		for_each_vm_tlb_inval(vm, i) {
 			struct xe_dep_scheduler *dep_scheduler =
 				q->tlb_inval[i].dep_scheduler;
 			struct xe_tlb_inval *tlb_inval = xe->tlb_inval.list[i];

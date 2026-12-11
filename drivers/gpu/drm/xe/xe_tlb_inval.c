@@ -162,6 +162,7 @@ static void primelockdep(struct xe_tlb_inval *tlb_inval)
  * @job_wq_name: Name of its job workqueue
  *
  * Initialize the software state required for TLB invalidation.
+ * Must be called before the CPU bind queue is created.
  *
  * Return: 0 on success, negative error code on failure.
  */
@@ -195,6 +196,9 @@ int xe_tlb_inval_init_common(struct xe_tlb_inval *tlb_inval, struct xe_device *x
 	tlb_inval->timeout_wq = timeout_wq;
 	if (IS_ERR(tlb_inval->timeout_wq))
 		return PTR_ERR(tlb_inval->timeout_wq);
+
+	/* The CPU bind queue takes those existing at its creation */
+	xe_assert(xe, !xe->cpu_bind);
 
 	xe_assert(xe, xe->tlb_inval.count < ARRAY_SIZE(xe->tlb_inval.list));
 	tlb_inval->id = xe->tlb_inval.count;
@@ -239,6 +243,17 @@ u32 xe_tlb_inval_gt_mask(struct xe_device *xe)
 		tlb_inval_mask |= BIT(gt->tlb_inval.id);
 
 	return tlb_inval_mask;
+}
+
+/**
+ * xe_tlb_inval_all_mask() - Mask of every TLB invalidation
+ * @xe: The xe device
+ *
+ * Return: Mask of the ids of every TLB invalidation of @xe.
+ */
+u32 xe_tlb_inval_all_mask(struct xe_device *xe)
+{
+	return GENMASK(xe->tlb_inval.count - 1, 0);
 }
 
 /**

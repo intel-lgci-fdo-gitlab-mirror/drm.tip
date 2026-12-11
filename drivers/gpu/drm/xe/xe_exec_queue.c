@@ -237,7 +237,7 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_NORMAL;
 
 	if (q->flags & EXEC_QUEUE_FLAG_MIGRATE) {
-		err = alloc_dep_schedulers(xe, q, xe_tlb_inval_gt_mask(xe));
+		err = alloc_dep_schedulers(xe, q, xe_tlb_inval_all_mask(xe));
 		if (err) {
 			__xe_exec_queue_free(q);
 			return ERR_PTR(err);
