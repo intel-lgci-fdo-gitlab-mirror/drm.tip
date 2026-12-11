@@ -25,6 +25,7 @@
 #include "xe_gt.h"
 #include "xe_gt_printk.h"
 #include "xe_gt_sriov_vf.h"
+#include "xe_gt_sriov_vf_bad_pages.h"
 #include "xe_gt_throttle.h"
 #include "xe_gt_sriov_pf_migration.h"
 #include "xe_guc_ads.h"
@@ -1347,6 +1348,8 @@ static int vf_guc_min_load_for_hwconfig(struct xe_guc *guc)
 	ret = xe_gt_sriov_vf_query_runtime(gt);
 	if (ret)
 		goto err_out;
+
+	xe_gt_sriov_vf_bad_pages_query_and_reserve(gt);
 
 	return 0;
 

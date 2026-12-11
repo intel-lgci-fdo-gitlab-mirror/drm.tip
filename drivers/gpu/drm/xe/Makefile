@@ -175,6 +175,7 @@ xe-$(CONFIG_UEFI_CPER) += xe_cper.o \
 # graphics virtualization (SR-IOV) support
 xe-y += \
 	xe_gt_sriov_vf.o \
+	xe_gt_sriov_vf_bad_pages.o \
 	xe_guc_relay.o \
 	xe_memirq.o \
 	xe_sriov.o \

@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+/*
+ * Copyright © 2026 Intel Corporation
+ */
+
+#include <linux/bitfield.h>
+
+#include "abi/guc_relay_actions_abi.h"
+
+#include "xe_assert.h"
+#include "xe_bo.h"
+#include "xe_device.h"
+#include "xe_gt.h"
+#include "xe_gt_sriov_printk.h"
+#include "xe_gt_sriov_vf.h"
+#include "xe_gt_sriov_vf_bad_pages.h"
+#include "xe_guc_relay.h"
+#include "xe_sriov.h"
+#include "xe_ttm_vram_mgr.h"
+#include "xe_vram_types.h"
+
+/* Return: 0 on success, also if the page was already reserved, or a negative error code. */
+static int vf_reserve_bad_page(struct xe_gt *gt, u32 pfn)
+{
+	struct xe_tile *tile = gt_to_tile(gt);
+	struct xe_vram_region *vram = tile->mem.vram;
+	u64 offset = (u64)pfn << XE_PTE_SHIFT;
+	int err;
+
+	xe_gt_assert(gt, xe_gt_is_main_type(gt));
+
+	xe_gt_sriov_dbg_verbose(gt, "Reserving bad page %#x\n", pfn);
+
+	if (unlikely(offset >= vram->usable_size)) {
+		xe_gt_sriov_notice(gt, "Bad page %#x is outside of LMEM\n", pfn);
+		return -ERANGE;
+	}
+
+	err = xe_ttm_vram_handle_addr_fault(gt_to_xe(gt),
+					    vram->dpa_base + ALIGN_DOWN(offset, PAGE_SIZE), true);
+	if (!err || err == -EEXIST)
+		return 0;
+
+	/*
+	 * TODO: on -EIO or -ENOMEM trigger VF reset and reserve the known
+	 * bad pages on reinit, before any allocation
+	 */
+	xe_gt_sriov_notice(gt, "Failed to reserve bad page %#x (%pe)\n",
+			   pfn, ERR_PTR(err));
+	return err;
+}
+
+/* Return: 0 on success or a negative error code on failure. */
+static int vf_query_and_reserve_bad_pages(struct xe_gt *gt)
+{
+	u32 request[VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_LEN];
+	u32 response[VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN + 32];
+	u32 limit = ARRAY_SIZE(response) - VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN;
+	u32 *pfns = response + VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN;
+	u32 count, remaining, num, i;
+	u32 start = 0;
+	int ret;
+
+	xe_gt_assert(gt, IS_SRIOV_VF(gt_to_xe(gt)));
+	xe_gt_assert(gt, limit);
+
+	/* this is part of the 1.1 PF/VF ABI */
+	if (!xe_gt_sriov_vf_is_negotiated(gt, 1, 1))
+		return -ENOPKG;
+
+	request[0] = FIELD_PREP(GUC_HXG_MSG_0_ORIGIN, GUC_HXG_ORIGIN_HOST) |
+		     FIELD_PREP(GUC_HXG_MSG_0_TYPE, GUC_HXG_TYPE_REQUEST) |
+		     FIELD_PREP(GUC_HXG_REQUEST_MSG_0_ACTION,
+				GUC_RELAY_ACTION_VF2PF_QUERY_BAD_PAGES) |
+		     FIELD_PREP(VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_0_LIMIT, limit);
+
+repeat:
+	request[1] = FIELD_PREP(VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_1_TILE, gt_to_tile(gt)->id) |
+		     FIELD_PREP(VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_1_START, start);
+	ret = xe_guc_relay_send_to_pf(&gt->uc.guc.relay,
+				      request, ARRAY_SIZE(request),
+				      response, ARRAY_SIZE(response));
+	if (unlikely(ret < 0))
+		return ret;
+
+	if (unlikely(ret < VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN))
+		return -EPROTO;
+
+	num = ret - VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN;
+	count = FIELD_GET(VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_0_COUNT, response[0]);
+	remaining = FIELD_GET(VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_1_REMAINING, response[1]);
+
+	xe_gt_sriov_dbg_verbose(gt, "bad pages count=%u start=%u remaining=%u\n",
+				count, start, remaining);
+
+	if (unlikely(count != num))
+		return -EPROTO;
+
+	for (i = 0; i < num; i++)
+		vf_reserve_bad_page(gt, pfns[i]);
+
+	if (remaining) {
+		/* PF must make progress, otherwise we would loop forever */
+		if (unlikely(!num))
+			return -EPROTO;
+		start += num;
+		goto repeat;
+	}
+
+	return 0;
+}
+
+/**
+ * xe_gt_sriov_vf_bad_pages_query_and_reserve() - Query and reserve bad LMEM pages.
+ * @gt: the &xe_gt
+ *
+ * Query the PF for the bad pages of the VF's LMEM on the tile associated with
+ * the @gt and reserve them in the VRAM manager to prevent the VF from
+ * allocating them. This is best effort, any failure is only logged.
+ *
+ * This function is for VF use only.
+ */
+void xe_gt_sriov_vf_bad_pages_query_and_reserve(struct xe_gt *gt)
+{
+	struct xe_device *xe = gt_to_xe(gt);
+	int err;
+
+	if (!IS_DGFX(xe) || !xe_gt_is_main_type(gt))
+		return;
+
+	err = vf_query_and_reserve_bad_pages(gt);
+	if (err == -ENOPKG)
+		xe_gt_sriov_dbg(gt, "Bad pages query not supported by negotiated VF/PF ABI\n");
+	else if (unlikely(err))
+		xe_gt_sriov_err(gt, "Failed to query bad pages (%pe), continuing without it\n",
+				ERR_PTR(err));
+}
