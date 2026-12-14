@@ -81,6 +81,18 @@ static inline bool xe_gt_wait_for_reset(struct xe_gt *gt)
 }
 
 /**
+ * xe_gt_reset_in_flight - check whether gt's async reset is queued or running
+ * @gt: GT structure
+ *
+ * Return: %true if the reset worker is pending or running. This is only a
+ * snapshot, the caller must tolerate the state changing right after.
+ */
+static inline bool xe_gt_reset_in_flight(struct xe_gt *gt)
+{
+	return work_busy(&gt->reset.worker);
+}
+
+/**
  * xe_gt_reset - perform synchronous reset
  * @gt: GT structure
  * Return:
