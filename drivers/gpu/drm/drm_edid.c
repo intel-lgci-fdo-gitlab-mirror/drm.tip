@@ -6807,14 +6807,9 @@ displayid_parse_dynamic_video_timing(struct drm_connector *connector,
 	if (block->num_bytes != 9)
 		return;
 
-	/* Specification requires rev bits [7:1] to be zero */
-	if (block->rev & 0xFE)
-		return;
-
 	min_vfreq = dvt->min_vfreq;
 
-	/* rev bits [2:0] nonzero: max_vfreq is a 10-bit value */
-	if (block->rev & 0x07)
+	if (displayid_block_rev(block) > 0)
 		max_vfreq = dvt->max_vfreq_lo | ((u16)(dvt->max_vfreq_hi_flags & 0x3) << 8);
 	else
 		max_vfreq = dvt->max_vfreq_lo;
