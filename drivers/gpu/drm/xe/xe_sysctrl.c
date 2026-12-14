@@ -201,6 +201,21 @@ bool xe_sysctrl_is_oobmsm_fw_ready(struct xe_device *xe)
 }
 
 /**
+ * xe_sysctrl_oobmsm_fw_status() - Get oCode firmware lifecycle state
+ * @xe: xe device instance
+ *
+ * Callers must only invoke this on platforms where System Controller is
+ * present (xe->info.has_sysctrl).
+ *
+ * Return: oCode firmware state, %XE_SYSCTRL_FIRMWARE_COMM_FAILURE if the
+ * System Controller could not be queried
+ */
+enum xe_sysctrl_fw_status xe_sysctrl_oobmsm_fw_status(struct xe_device *xe)
+{
+	return xe_sysctrl_check_app_status(xe, XE_SYSCTRL_APP_OCODE);
+}
+
+/**
  * xe_sysctrl_is_diag_fw_ready() - Check if diag firmware is fully initialized
  * @xe: xe device instance
  *

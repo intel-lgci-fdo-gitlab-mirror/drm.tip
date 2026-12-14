@@ -472,6 +472,38 @@ static const struct file_operations xe_sysctrl_mailbox_fops = {
 	.release = single_release,
 };
 
+static const char *xe_sysctrl_fw_status_str(enum xe_sysctrl_fw_status status)
+{
+	switch (status) {
+	case XE_SYSCTRL_FIRMWARE_APP_INVALID:
+		return "Invalid";
+	case XE_SYSCTRL_FIRMWARE_APP_NOT_LOADED:
+		return "Not Loaded";
+	case XE_SYSCTRL_FIRMWARE_APP_BOOTED:
+		return "Booted";
+	case XE_SYSCTRL_FIRMWARE_APP_INITIALIZED:
+		return "Initialized";
+	case XE_SYSCTRL_FIRMWARE_COMM_FAILURE:
+		return "Comm Failure";
+	default:
+		return "Unknown Error";
+	}
+}
+
+static int xe_sysctrl_ocode_status_show(struct seq_file *m, void *data)
+{
+	struct xe_device *xe = m->private;
+	enum xe_sysctrl_fw_status status;
+
+	scoped_guard(xe_pm_runtime, xe)
+		status = xe_sysctrl_oobmsm_fw_status(xe);
+
+	seq_printf(m, "status: %s\n", xe_sysctrl_fw_status_str(status));
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(xe_sysctrl_ocode_status);
+
 /**
  * xe_sysctrl_debugfs_register - Register debugfs entries for System Controller
  * @sc: xe_sysctrl instance
@@ -497,4 +529,7 @@ void xe_sysctrl_debugfs_register(struct xe_sysctrl *sc, struct dentry *parent)
 
 	xe_sysctrl_register_entry(root, &sc->debugfs.mailbox, sc, "mailbox", 0, 0,
 				  &xe_sysctrl_mailbox_fops);
+
+	debugfs_create_file("ocode_status", 0400, root, sc_to_xe(sc),
+			    &xe_sysctrl_ocode_status_fops);
 }
