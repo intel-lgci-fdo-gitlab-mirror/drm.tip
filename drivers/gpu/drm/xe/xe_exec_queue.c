@@ -31,6 +31,7 @@
 #include "xe_trace.h"
 #include "xe_uc_fw.h"
 #include "xe_vm.h"
+#include "xe_wedge.h"
 #include "xe_pxp.h"
 
 /**
@@ -1482,6 +1483,19 @@ int xe_exec_queue_create_ioctl(struct drm_device *dev, void *data,
 		xe_vm_put(vm);
 		if (IS_ERR(q))
 			return PTR_ERR(q);
+
+		/*
+		 * The device may have been wedged after xe_drm_ioctl() checked,
+		 * but before the queue was published to the GuC backend, which
+		 * then neither wedged nor killed it. Its submission would never
+		 * restart, so a suspend of it would only end at the timeout.
+		 * Wedging takes the wedge reference before it walks the queues,
+		 * so checking after the queue was published is enough.
+		 */
+		if (xe_wedged(xe)) {
+			err = -ECANCELED;
+			goto put_exec_queue;
+		}
 
 		if (xe_exec_queue_is_multi_queue_secondary(q)) {
 			err = xe_exec_queue_group_add(xe, q);

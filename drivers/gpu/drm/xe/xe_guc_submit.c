@@ -1417,6 +1417,8 @@ static void disable_scheduling_deregister(struct xe_guc *guc,
 			       G2H_LEN_DW_DEREGISTER_CONTEXT, 2);
 }
 
+static void suspend_wait_wake_queue(struct xe_exec_queue *q);
+
 /**
  * xe_guc_submit_wedge() - Wedge GuC submission
  * @guc: the GuC object
@@ -1442,9 +1444,15 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
 	if (xe_wedge_mode_is_no_reset(xe)) {
 		mutex_lock(&guc->submission_state.lock);
 		xa_for_each(&guc->submission_state.exec_queue_lookup, index, q)
-			if (xe_exec_queue_get_unless_zero(q))
+			if (xe_exec_queue_get_unless_zero(q)) {
 				set_exec_queue_wedged(q);
+				/* Wedged ends a suspend wait, see WAIT_COND */
+				if (q->guc->id == index)
+					suspend_wait_wake_queue(q);
+			}
 		mutex_unlock(&guc->submission_state.lock);
+		/* And the waiters for a GT reset, see guc_wait_reset_restart() */
+		wake_up_all(&guc->ct.wq);
 	} else {
 		/* Forcefully kill any remaining exec queues, signal fences */
 		guc_submit_reset_prepare(guc);
@@ -1982,10 +1990,9 @@ static void __guc_exec_queue_process_msg_set_sched_props(struct xe_sched_msg *ms
 	kfree(msg);
 }
 
-static void suspend_wait_wake(struct xe_exec_queue *q)
+static void suspend_wait_wake_queue(struct xe_exec_queue *q)
 {
 	struct xe_guc *guc = exec_queue_to_guc(q);
-	struct xe_device *xe = guc_to_xe(guc);
 
 	/*
 	 * We use a GuC shared wait queue for VFs because the VF resfix start
@@ -1993,22 +2000,50 @@ static void suspend_wait_wake(struct xe_exec_queue *q)
 	 * prevents the VF migration worker from being starved during
 	 * scheduling.
 	 */
-	if (IS_SRIOV_VF(xe))
+	if (IS_SRIOV_VF(guc_to_xe(guc)))
 		wake_up_all(&guc->ct.wq);
 	else
 		wake_up(&q->guc->suspend_wait);
 }
 
-static void __suspend_fence_signal(struct xe_exec_queue *q)
+/*
+ * Wake @q's suspend waiters, also those waiting for a GT reset in
+ * guc_wait_reset_restart(). Callers completing the suspends of all queues
+ * use suspend_wait_wake_queue() instead, and wake ct.wq once at the end.
+ */
+static void suspend_wait_wake(struct xe_exec_queue *q)
+{
+	struct xe_guc *guc = exec_queue_to_guc(q);
+
+	suspend_wait_wake_queue(q);
+	if (IS_SRIOV_VF(guc_to_xe(guc)))
+		return;
+
+	/*
+	 * A waiter may be waiting on ct.wq for a GT reset to complete. Order
+	 * the caller's update of the queue state before the read of stopped,
+	 * pairs with the barrier in prepare_to_wait_event() after
+	 * guc_wait_reset_restart() has seen stopped set. If stopped reads as
+	 * clear here, xe_guc_submit_start() has cleared it and woken ct.wq.
+	 */
+	smp_mb();
+	if (xe_guc_read_stopped(guc))
+		wake_up_all(&guc->ct.wq);
+}
+
+static void __suspend_fence_signal(struct xe_exec_queue *q, bool wake_all)
 {
 	if (!q->guc->suspend_pending)
 		return;
 
 	WRITE_ONCE(q->guc->suspend_pending, false);
-	suspend_wait_wake(q);
+	if (wake_all)
+		suspend_wait_wake(q);
+	else
+		suspend_wait_wake_queue(q);
 }
 
-static void suspend_fence_signal(struct xe_exec_queue *q)
+static void suspend_fence_signal(struct xe_exec_queue *q, bool wake_all)
 {
 	struct xe_guc *guc = exec_queue_to_guc(q);
 
@@ -2016,7 +2051,7 @@ static void suspend_fence_signal(struct xe_exec_queue *q)
 		     xe_guc_read_stopped(guc));
 	xe_gt_assert(guc_to_gt(guc), q->guc->suspend_pending);
 
-	__suspend_fence_signal(q);
+	__suspend_fence_signal(q, wake_all);
 }
 
 static void __guc_exec_queue_process_msg_suspend(struct xe_sched_msg *msg,
@@ -2046,7 +2081,7 @@ static void __guc_exec_queue_process_msg_suspend(struct xe_sched_msg *msg,
 		}
 	} else if (q->guc->suspend_pending) {
 		set_exec_queue_suspended(q);
-		suspend_fence_signal(q);
+		suspend_fence_signal(q, true);
 	}
 }
 
@@ -2576,20 +2611,77 @@ static void guc_exec_queue_suspend_timeout_ban(struct xe_exec_queue *q)
 }
 
 /*
+ * Wait for a GT reset in flight to restart GuC submission or to wedge the
+ * device, or for @q's suspend to complete or @q to be killed or wedged
+ * meanwhile, out of @budget, which is updated with the time left. Returns 1
+ * once one of these happens, 0 if there is nothing to wait for (submission
+ * not stopped, no reset in flight, device already wedged) or the budget runs
+ * out, -EAGAIN if an interruptible VF wait sees VF recovery start, or
+ * -ERESTARTSYS if it is interrupted.
+ */
+static long guc_wait_reset_restart(struct xe_exec_queue *q, bool blocking,
+				   long *budget)
+{
+	struct xe_guc *guc = exec_queue_to_guc(q);
+	struct xe_device *xe = guc_to_xe(guc);
+	long ret;
+
+	/*
+	 * Once wedged (or while a PCI FLR holds the wedge ref), the wait below
+	 * would end at once without using up the budget, and the queues are
+	 * only killed by the wedge worker, which may be stuck behind the reset
+	 * on the ordered wq. Don't wait for a restart then.
+	 */
+	if (*budget <= 0 || xe_wedged(xe) || !xe_guc_read_stopped(guc) ||
+	    !xe_gt_reset_in_flight(guc_to_gt(guc)))
+		return 0;
+
+	/*
+	 * xe_guc_submit_start(), the reset walk in xe_guc_submit_stop(),
+	 * wedging, VF recovery and suspend_wait_wake() while stopped wake
+	 * ct.wq.
+	 */
+#define RESTARTED \
+	(!xe_guc_read_stopped(guc) || xe_wedged(xe) || \
+	 !READ_ONCE(q->guc->suspend_pending) || exec_queue_killed(q) || \
+	 exec_queue_wedged(q))
+	if (blocking)
+		ret = wait_event_timeout(guc->ct.wq, RESTARTED, *budget);
+	else
+		ret = wait_event_interruptible_timeout(guc->ct.wq, RESTARTED ||
+						       vf_recovery(guc),
+						       *budget);
+#undef RESTARTED
+	if (ret < 0)
+		return ret;
+
+	*budget = ret;
+	if (!ret)
+		return 0;
+	if (!blocking && vf_recovery(guc) && !xe_wedged(xe))
+		return -EAGAIN;
+	return 1;
+}
+
+/*
  * Wait for @q's own suspend to complete: suspend_pending cleared, or the queue
- * killed / GuC stopped. With @blocking, wait uninterruptibly and do not handle
- * VF recovery (for callers that must complete on behalf of a possibly
+ * killed or wedged. With @blocking, wait uninterruptibly and do not handle VF
+ * recovery (for callers that must complete on behalf of a possibly
  * cross-process queue); otherwise wait interruptibly.
  *
+ * A GT reset in flight is waited for first, for a bounded time, see below.
+ *
  * Returns 0 on completion or -ETIME on timeout. Interruptible waits may also
- * return -EAGAIN (VF recovery in progress, retry) or -ERESTARTSYS (aborted by a
- * signal; suspend_pending may still be set, so callers must not resume()
+ * return -EAGAIN (VF recovery in progress, retry) or -ERESTARTSYS (aborted by
+ * a signal; suspend_pending may still be set, so callers must not resume()
  * without re-confirming the suspend).
  */
 static int guc_exec_queue_wait_suspend_done(struct xe_exec_queue *q, bool blocking)
 {
 	struct xe_guc *guc = exec_queue_to_guc(q);
 	struct xe_device *xe = guc_to_xe(guc);
+	bool stopped_retry = false;
+	long reset_budget;
 	long timeout;
 	long ret;
 
@@ -2606,13 +2698,41 @@ static int guc_exec_queue_wait_suspend_done(struct xe_exec_queue *q, bool blocki
 		timeout += msecs_to_jiffies(q->vm->preempt.min_run_period_ms);
 
 	/*
+	 * A GT reset is expected to take far less than the suspend timeout,
+	 * also on SR-IOV PF, so give waiting for resets the same budget as the
+	 * suspend itself.
+	 */
+	reset_budget = timeout;
+
+	/*
 	 * A kill does not clear suspend_pending, the queue may still be running
 	 * on the hardware, so exec_queue_killed() is what ends the wait in that
-	 * case and the queue is torn down asynchronously.
+	 * case and the queue is torn down asynchronously. Likewise for a queue
+	 * wedged without a reset, which is kept as is for debugging.
+	 *
+	 * Don't end the wait just because submission is stopped: that is set
+	 * as soon as a GT reset is queued, before guc_exec_queue_stop()
+	 * completes the pending suspends, and a suspend issued after the stop
+	 * only completes once submission restarts and its SUSPEND message is
+	 * processed.
 	 */
 #define WAIT_COND \
 	(!READ_ONCE(q->guc->suspend_pending) ||	exec_queue_killed(q) || \
-	 xe_guc_read_stopped(guc))
+	 exec_queue_wedged(q))
+
+	/*
+	 * A suspend issued while a GT reset is in flight completes only once
+	 * the reset has restarted submission, so wait for that first: time
+	 * spent in the reset is not GuC failing to respond, and must not ban
+	 * the queue. A suspend issued before the reset is completed by its walk
+	 * of the queues. Bound the time spent waiting for resets, should a
+	 * reset get stuck, possibly on something the caller holds up.
+	 */
+	if (!WAIT_COND) {
+		ret = guc_wait_reset_restart(q, blocking, &reset_budget);
+		if (ret < 0)
+			return ret;
+	}
 
 retry:
 	if (blocking) {
@@ -2632,11 +2752,36 @@ retry:
 	if (!blocking && vf_recovery(guc) && !xe_wedged(xe))
 		return -EAGAIN;
 
-	if (!ret)
+	if (!ret) {
+		/* Completed right at the timeout, not a timeout */
+		if (WAIT_COND)
+			goto retry;
+
+		/*
+		 * Likewise if a GT reset started while waiting: wait for it and
+		 * restart the timeout. Submission is stopped slightly before the
+		 * reset worker is queued, so allow one more timeout if it is
+		 * stopped with no reset to wait for yet, after which a reset
+		 * queued meanwhile is waited for, but no more: it may be left
+		 * stopped for good, e.g. after a failed resume. Not if the
+		 * device is wedged, as then no reset will follow, nor once the
+		 * budget was used up waiting for a reset.
+		 */
+		ret = guc_wait_reset_restart(q, blocking, &reset_budget);
+		if (ret < 0)
+			return ret;
+		if (ret)
+			goto retry;
+		if (xe_guc_read_stopped(guc) && !stopped_retry &&
+		    reset_budget > 0 && !xe_wedged(xe)) {
+			stopped_retry = true;
+			goto retry;
+		}
 		return -ETIME;
-	else if (ret > 0 && !blocking && IS_SRIOV_VF(xe) && !WAIT_COND)
+	} else if (ret > 0 && !blocking && IS_SRIOV_VF(xe) && !WAIT_COND) {
 		/* Corner case on RESFIX DONE where vf_recovery() changes */
 		goto retry;
+	}
 
 #undef WAIT_COND
 
@@ -2839,7 +2984,8 @@ static void guc_exec_queue_stop(struct xe_guc *guc, struct xe_exec_queue *q)
 			put_pm += guc_exec_queue_cancel_msg_locked(q, q->guc->static_msgs +
 								   STATIC_MSG_RESUME);
 		set_exec_queue_suspended(q);
-		suspend_fence_signal(q);
+		/* xe_guc_submit_stop() wakes the waiters for the reset */
+		suspend_fence_signal(q, false);
 	}
 	xe_sched_msg_unlock(sched);
 	while (put_pm--)
@@ -2932,6 +3078,13 @@ void xe_guc_submit_stop(struct xe_guc *guc)
 	}
 
 	mutex_unlock(&guc->submission_state.lock);
+
+	/*
+	 * Once, rather than for each queue: the stop above completed the
+	 * pending suspends, so wake their waiters for the GT reset, see
+	 * guc_wait_reset_restart().
+	 */
+	wake_up_all(&guc->ct.wq);
 
 	/*
 	 * No one can enter the backend at this point, aside from new engine
@@ -3475,7 +3628,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
 		was_pending = q->guc->suspend_pending && exec_queue_suspended(q);
 		if (was_pending) {
 			clear_exec_queue_pending_disable(q);
-			suspend_fence_signal(q);
+			suspend_fence_signal(q, true);
 		}
 		xe_sched_msg_unlock(&q->guc->sched);
 

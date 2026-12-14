@@ -290,13 +290,15 @@ err_resume:
 	 * resume() requires the suspend to have completed (suspend_pending
 	 * cleared) or it trips the !suspend_pending assert. So skip the resume
 	 * when either:
-	 *  - suspend_wait_blocking() fails: on a GuC timeout it bans the queue
-	 *    and triggers cleanup, so the queue is being torn down; or
-	 *  - reset_status() is true: the queue was reset/killed/banned/wedged.
-	 *    suspend_wait() can return success in this case via its killed/
-	 *    stopped wait condition while suspend_pending is still set, and the
+	 *  - reset_status() is true: the queue was reset/killed/banned/wedged,
+	 *    e.g. banned by the suspend_wait() timeout that got us here.
+	 *    suspend_wait() can return success in this case via its killed or
+	 *    wedged wait condition while suspend_pending is still set, and the
 	 *    queue is being torn down anyway, so its state is resolved by
-	 *    teardown rather than by a resume here.
+	 *    teardown rather than by a resume here. Check it before the wait
+	 *    too, so such a queue is not waited for again; or
+	 *  - suspend_wait_blocking() fails: on a GuC timeout it bans the queue
+	 *    and triggers cleanup, so the queue is being torn down.
 	 * In either case leave the queue marked suspended.
 	 *
 	 * Use the *blocking* (uninterruptible) wait here: the queues resumed on
@@ -311,6 +313,9 @@ err_resume:
 			continue;
 
 		if (!READ_ONCE(q->lr.suspended))
+			continue;
+
+		if (q->ops->reset_status(q))
 			continue;
 
 		if (q->ops->suspend_wait_blocking(q) || q->ops->reset_status(q))
