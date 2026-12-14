@@ -2328,6 +2328,24 @@ static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
 	return true;
 }
 
+/*
+ * Remove @msg from the message queue if it is queued. Returns true if the
+ * caller must drop the runtime PM reference the message held, after releasing
+ * msg_lock.
+ */
+static bool guc_exec_queue_cancel_msg_locked(struct xe_exec_queue *q,
+					     struct xe_sched_msg *msg)
+{
+	lockdep_assert_held(&q->guc->sched.msg_lock);
+
+	if (list_empty(&msg->link))
+		return false;
+
+	list_del_init(&msg->link);
+
+	return msg->opcode & MSG_PM_REF;
+}
+
 #define STATIC_MSG_CLEANUP	0
 #define STATIC_MSG_SUSPEND	1
 #define STATIC_MSG_RESUME	2
@@ -2791,6 +2809,7 @@ static void guc_exec_queue_stop(struct xe_guc *guc, struct xe_exec_queue *q)
 {
 	struct xe_gpu_scheduler *sched = &q->guc->sched;
 	bool do_destroy = false;
+	int put_pm = 0;
 
 	/* Stop scheduling + flush any DRM scheduler operations */
 	xe_sched_submission_stop(sched);
@@ -2802,10 +2821,24 @@ static void guc_exec_queue_stop(struct xe_guc *guc, struct xe_exec_queue *q)
 	}
 	xe_sched_msg_lock(sched);
 	if (q->guc->suspend_pending) {
+		/*
+		 * The suspend is completed here, so drop its SUSPEND message if
+		 * it has not been processed yet, and any RESUME, which unless
+		 * the queue is killed, banned or wedged can only be queued ahead
+		 * of it. Left queued, the SUSPEND would keep its slot busy for
+		 * the next suspend after a resume, and the RESUME would
+		 * re-enable the queue after the restart while it is suspended.
+		 */
+		put_pm += guc_exec_queue_cancel_msg_locked(q, q->guc->static_msgs +
+							   STATIC_MSG_SUSPEND);
+		put_pm += guc_exec_queue_cancel_msg_locked(q, q->guc->static_msgs +
+							   STATIC_MSG_RESUME);
 		set_exec_queue_suspended(q);
 		suspend_fence_signal(q);
 	}
 	xe_sched_msg_unlock(sched);
+	while (put_pm--)
+		xe_pm_runtime_put(guc_to_xe(guc));
 	atomic_and(EXEC_QUEUE_STATE_WEDGED | EXEC_QUEUE_STATE_BANNED |
 		   EXEC_QUEUE_STATE_KILLED | EXEC_QUEUE_STATE_DESTROYED |
 		   EXEC_QUEUE_STATE_SUSPENDED,
