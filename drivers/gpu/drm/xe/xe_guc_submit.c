@@ -2616,7 +2616,7 @@ retry:
 
 	if (!ret)
 		return -ETIME;
-	else if (!blocking && IS_SRIOV_VF(xe) && !WAIT_COND)
+	else if (ret > 0 && !blocking && IS_SRIOV_VF(xe) && !WAIT_COND)
 		/* Corner case on RESFIX DONE where vf_recovery() changes */
 		goto retry;
 
