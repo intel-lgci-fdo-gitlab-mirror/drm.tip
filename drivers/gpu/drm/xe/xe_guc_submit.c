@@ -2598,8 +2598,7 @@ static int guc_exec_queue_wait_suspend_done(struct xe_exec_queue *q, bool blocki
 	 * case and the queue is torn down asynchronously.
 	 */
 #define WAIT_COND \
-	(!READ_ONCE(q->guc->suspend_pending) ||	exec_queue_killed(q) || \
-	 xe_guc_read_stopped(guc))
+	(!READ_ONCE(q->guc->suspend_pending) || exec_queue_killed(q))
 
 retry:
 	if (blocking) {
@@ -2795,6 +2794,7 @@ static const struct xe_exec_queue_ops guc_exec_queue_ops = {
 static void guc_exec_queue_stop(struct xe_guc *guc, struct xe_exec_queue *q)
 {
 	struct xe_gpu_scheduler *sched = &q->guc->sched;
+	struct xe_sched_msg *msg = q->guc->static_msgs + STATIC_MSG_SUSPEND;
 	bool do_destroy = false;
 
 	/* Stop scheduling + flush any DRM scheduler operations */
@@ -2806,6 +2806,11 @@ static void guc_exec_queue_stop(struct xe_guc *guc, struct xe_exec_queue *q)
 			do_destroy = true;
 	}
 	xe_sched_msg_lock(sched);
+	if (!list_empty(&msg->link)) {
+		list_del_init(&msg->link);
+		if (msg->opcode & MSG_PM_REF)
+			xe_pm_runtime_put(guc_to_xe(guc));
+	}
 	if (q->guc->suspend_pending) {
 		set_exec_queue_suspended(q);
 		suspend_fence_signal(q);
