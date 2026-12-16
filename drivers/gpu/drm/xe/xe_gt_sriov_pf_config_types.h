@@ -40,6 +40,11 @@ struct xe_gt_sriov_config {
 	u32 thresholds[XE_GUC_KLV_NUM_THRESHOLDS];
 	/** @debug_log: Whether GuC log access is enabled for this VF. */
 	bool debug_log;
+	/**
+	 * @debug_error_capture: Whether GuC debug state capture
+	 * is enabled for this VF.
+	 */
+	bool debug_error_capture;
 };
 
 /**

@@ -700,3 +700,95 @@ int xe_sriov_pf_provision_query_vf_debug_log(struct xe_device *xe,
 	return count ? 0 : -ENODATA;
 }
 
+static int pf_apply_vf_error_capture(struct xe_device *xe,
+				     unsigned int vfid, bool enable)
+{
+	struct xe_gt *gt;
+	unsigned int id;
+	int result = 0;
+
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+
+	for_each_gt(gt, xe, id) {
+		int err = xe_gt_sriov_pf_config_set_error_capture_locked(gt, vfid, enable);
+
+		result = result ?: err;
+	}
+
+	return result;
+}
+
+/**
+ * xe_sriov_pf_provision_bulk_apply_error_capture() - Set GuC debug state
+ * capture for all VFs.
+ * @xe: the PF device
+ * @enable: whether to enable capture
+ *
+ * Return: 0 on success or the first error, without rolling back earlier
+ * changes.
+ */
+int xe_sriov_pf_provision_bulk_apply_error_capture(struct xe_device *xe,
+						   u32 enable)
+{
+	unsigned int totalvfs = xe_sriov_pf_get_totalvfs(xe);
+	unsigned int n;
+	int err;
+
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	for (n = 1; n <= totalvfs; n++) {
+		err = pf_apply_vf_error_capture(xe, VFID(n), enable);
+		if (err)
+			return err;
+	}
+
+	return 0;
+}
+
+/**
+ * xe_sriov_pf_provision_apply_vf_error_capture() - Set a VF's debug state
+ * capture on all GTs.
+ * @xe: the PF device
+ * @vfid: the VF identifier (not PFID)
+ * @enable: whether to enable capture
+ *
+ * Return: 0 on success or the first GT error.
+ */
+int xe_sriov_pf_provision_apply_vf_error_capture(struct xe_device *xe,
+						 unsigned int vfid, u32 enable)
+{
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	return pf_apply_vf_error_capture(xe, vfid, enable);
+}
+
+/**
+ * xe_sriov_pf_provision_query_vf_error_capture() - Query a VF's provisioned
+ * debug state capture.
+ * @xe: the PF device
+ * @vfid: the VF identifier (not PFID)
+ * @enable: returns the setting shared by all GTs
+ *
+ * Return: 0 on success, -EUCLEAN if GTs disagree, or -ENODATA if there are
+ * no GTs.
+ */
+int xe_sriov_pf_provision_query_vf_error_capture(struct xe_device *xe,
+						 unsigned int vfid, u32 *enable)
+{
+	struct xe_gt *gt;
+	unsigned int id;
+	int count = 0;
+
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	for_each_gt(gt, xe, id) {
+		bool value = xe_gt_sriov_pf_config_get_error_capture_locked(gt, vfid);
+
+		if (!count++)
+			*enable = value;
+		else if (value != *enable)
+			return pf_report_unclean(gt, vfid, "debug error capture", value, *enable);
+	}
+
+	return count ? 0 : -ENODATA;
+}

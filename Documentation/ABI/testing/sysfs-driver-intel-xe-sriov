@@ -187,6 +187,29 @@ Description:
 		are not rolled back. Releasing the VF configuration disables
 		log access.
 
+What:		/sys/bus/pci/drivers/xe/.../sriov_admin/.bulk_profile/vf_debug_error_capture
+What:		/sys/bus/pci/drivers/xe/.../sriov_admin/vf<n>/profile/vf_debug_error_capture
+Date:		January 2027
+KernelVersion:	7.5
+Contact:	intel-xe@lists.freedesktop.org
+Description:
+		These attributes control whether a VF can access its own GuC debug
+		state capture. They are available when all GTs run GuC 70.85.0 or
+		later. Capture is enabled by default. Changing capture does not change
+		GuC log access.
+
+		profile/vf_debug_error_capture: (RW) bool
+			Enable or disable capture for this VF. Reads return 0 or 1,
+			or fail with -EUCLEAN if the GTs disagree. This attribute is
+			not available for the PF.
+
+		.bulk_profile/vf_debug_error_capture: (WO) bool
+			Enable or disable capture for all VFs.
+
+		If a write fails, changes already applied to other GTs or VFs
+                are not rolled back. Releasing the VF configuration disables
+                log access.
+
 
 What:		/sys/bus/pci/drivers/xe/.../sriov_admin/vf<n>/stop
 Date:		October 2025

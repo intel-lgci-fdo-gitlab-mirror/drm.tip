@@ -90,6 +90,9 @@ int xe_gt_sriov_pf_config_set_sched_priority_locked(struct xe_gt *gt, unsigned i
 
 int xe_gt_sriov_pf_config_set_debug_log_locked(struct xe_gt *gt, unsigned int vfid, bool enable);
 bool xe_gt_sriov_pf_config_get_debug_log_locked(struct xe_gt *gt, unsigned int vfid);
+int xe_gt_sriov_pf_config_set_error_capture_locked(struct xe_gt *gt,
+						   unsigned int vfid, bool enable);
+bool xe_gt_sriov_pf_config_get_error_capture_locked(struct xe_gt *gt, unsigned int vfid);
 
 void xe_gt_sriov_pf_config_force_sched_priority_locked(struct xe_gt *gt, u32 priority);
 

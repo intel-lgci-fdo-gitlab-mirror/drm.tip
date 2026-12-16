@@ -2934,6 +2934,54 @@ bool xe_gt_sriov_pf_config_get_debug_log_locked(struct xe_gt *gt, unsigned int v
 	return pf_pick_vf_config(gt, vfid)->debug_log;
 }
 
+/**
+ * xe_gt_sriov_pf_config_set_error_capture_locked - Set GuC debug state
+ * capture for a VF.
+ * @gt: the PF GT, with the master mutex held
+ * @vfid: the VF identifier (not PFID)
+ * @enable: whether to enable capture
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_config_set_error_capture_locked(struct xe_gt *gt,
+						   unsigned int vfid, bool enable)
+{
+	struct xe_gt_sriov_config *config = pf_pick_vf_config(gt, vfid);
+	int err;
+
+	xe_gt_assert(gt, vfid != PFID);
+
+	if (!xe_gt_sriov_pf_debug_log_supported(gt))
+		return -EOPNOTSUPP;
+
+	err = pf_push_vf_cfg_u32(gt, vfid,
+				 GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE_KEY,
+				 enable);
+	if (!err) {
+		config->debug_error_capture = enable;
+		xe_gt_notice(gt, "VF%d: error state capture %s\n", vfid,
+			     enable ? "enabled" : "disabled");
+	} else {
+		xe_gt_err(gt, "VF%d:  Error in %s error state capture\n", vfid,
+			  enable ? "enabling" : "disabling");
+	}
+
+	return err;
+}
+
+/**
+ * xe_gt_sriov_pf_config_get_error_capture_locked - Get provisioned GuC
+ * debug state capture.
+ * @gt: the PF GT, with the master mutex held
+ * @vfid: the VF identifier (not PFID)
+ *
+ * Return: true if capture is enabled for this VF on this GT.
+ */
+bool xe_gt_sriov_pf_config_get_error_capture_locked(struct xe_gt *gt, unsigned int vfid)
+{
+	return pf_pick_vf_config(gt, vfid)->debug_error_capture;
+}
+
 static int pf_release_debug_log(struct xe_gt *gt, unsigned int vfid)
 {
 	int err;
