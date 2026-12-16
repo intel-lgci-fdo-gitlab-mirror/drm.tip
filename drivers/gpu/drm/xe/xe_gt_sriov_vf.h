@@ -44,4 +44,6 @@ int xe_gt_sriov_vf_print_version(struct xe_gt *gt, struct drm_printer *p);
 int xe_gt_sriov_vf_wait_valid_ggtt(struct xe_gt *gt);
 int xe_vf_migration_fixups_complete_count(struct xe_gt *gt);
 
+bool xe_gt_sriov_vf_debug_log_supported(struct xe_gt *gt);
+
 #endif

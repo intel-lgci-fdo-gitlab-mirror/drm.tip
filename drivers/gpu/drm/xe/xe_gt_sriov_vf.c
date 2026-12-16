@@ -1694,3 +1694,21 @@ int xe_gt_sriov_vf_wait_valid_ggtt(struct xe_gt *gt)
 
 	return atomic_read(&gt->sriov.vf.migration.fixups_complete_count);
 }
+
+/**
+ * xe_gt_sriov_vf_debug_log_supported - Check if debug logging is supported for VF
+ * @gt: the &xe_gt instance to check
+ *
+ * VF debug log support is available starting from GuC compatible version 1.48.0.
+ *
+ * Return: true if debug logging is supported, false otherwise.
+ */
+bool xe_gt_sriov_vf_debug_log_supported(struct xe_gt *gt)
+{
+	struct xe_uc_fw_version guc_version;
+
+	xe_gt_assert(gt, IS_SRIOV_VF(gt_to_xe(gt)));
+
+	xe_gt_sriov_vf_guc_versions(gt, NULL, &guc_version);
+	return MAKE_GUC_VER_STRUCT(guc_version) >= MAKE_GUC_VER(1, 48, 0);
+}

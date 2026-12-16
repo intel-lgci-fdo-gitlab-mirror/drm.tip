@@ -835,6 +835,10 @@ int xe_guc_init(struct xe_guc *guc)
 		ret = xe_guc_ct_init(&guc->ct);
 		if (ret)
 			goto out;
+
+		if (!xe_gt_sriov_vf_debug_log_supported(gt))
+			xe_gt_warn(gt, "VF debug logging is only supported >= 1.48.0 compatibility version\n");
+
 		return 0;
 	}
 
