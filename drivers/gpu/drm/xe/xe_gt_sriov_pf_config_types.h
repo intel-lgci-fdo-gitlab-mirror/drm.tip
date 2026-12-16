@@ -38,6 +38,8 @@ struct xe_gt_sriov_config {
 	u32 sched_priority;
 	/** @thresholds: GuC thresholds for adverse events notifications. */
 	u32 thresholds[XE_GUC_KLV_NUM_THRESHOLDS];
+	/** @debug_log: Whether GuC log access is enabled for this VF. */
+	bool debug_log;
 };
 
 /**

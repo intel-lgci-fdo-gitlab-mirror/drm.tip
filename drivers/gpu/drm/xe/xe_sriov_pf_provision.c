@@ -611,3 +611,92 @@ int xe_sriov_pf_provision_query_vf_vram(struct xe_device *xe, unsigned int vfid,
 	*size = total;
 	return 0;
 }
+
+static int pf_apply_vf_debug_log(struct xe_device *xe, unsigned int vfid, bool enable)
+{
+	struct xe_gt *gt;
+	unsigned int id;
+	int result = 0;
+	int err;
+
+	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
+
+	for_each_gt(gt, xe, id) {
+		err = xe_gt_sriov_pf_config_set_debug_log_locked(gt, vfid, enable);
+		result = result ?: err;
+	}
+
+	return result;
+}
+
+/**
+ * xe_sriov_pf_provision_bulk_apply_debug_log() - Set GuC log access for all VFs.
+ * @xe: the PF device
+ * @enable: whether to allow access
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_sriov_pf_provision_bulk_apply_debug_log(struct xe_device *xe, u32 enable)
+{
+	unsigned int totalvfs = xe_sriov_pf_get_totalvfs(xe);
+	unsigned int n;
+	int err;
+
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	for (n = 1; n <= totalvfs; n++) {
+		err = pf_apply_vf_debug_log(xe, VFID(n), enable);
+		if (err)
+			return err;
+	}
+
+	return 0;
+}
+
+/**
+ * xe_sriov_pf_provision_apply_vf_debug_log() - Set GuC log access for one VF.
+ * @xe: the PF device
+ * @vfid: the VF identifier
+ * @enable: whether to allow access
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_sriov_pf_provision_apply_vf_debug_log(struct xe_device *xe,
+					     unsigned int vfid, u32 enable)
+{
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	return pf_apply_vf_debug_log(xe, vfid, enable);
+}
+
+/**
+ * xe_sriov_pf_provision_query_vf_debug_log() - Query a VF's provisioned
+ * GuC log access.
+ * @xe: the PF device
+ * @vfid: the VF identifier
+ * @enable: returns whether access is allowed on all GTs
+ *
+ * Return: 0 on success, -EUCLEAN if GTs disagree, or -ENODATA if there
+ * are no GTs.
+ */
+int xe_sriov_pf_provision_query_vf_debug_log(struct xe_device *xe,
+					     unsigned int vfid, u32 *enable)
+{
+	struct xe_gt *gt;
+	unsigned int id;
+	int count = 0;
+	bool value;
+
+	guard(mutex)(xe_sriov_pf_master_mutex(xe));
+
+	for_each_gt(gt, xe, id) {
+		value = xe_gt_sriov_pf_config_get_debug_log_locked(gt, vfid);
+		if (!count++)
+			*enable = value;
+		else if (value != *enable)
+			return pf_report_unclean(gt, vfid, "GuC log access", value, *enable);
+	}
+
+	return count ? 0 : -ENODATA;
+}
+

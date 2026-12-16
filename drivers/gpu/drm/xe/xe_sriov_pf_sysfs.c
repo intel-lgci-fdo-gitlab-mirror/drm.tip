@@ -46,6 +46,7 @@ static int emit_choice(char *buf, int choice, const char * const *array, size_t 
  *     │   ├── exec_quantum_ms
  *     │   ├── preempt_timeout_us
  *     │   ├── sched_priority
+ *     │   ├── vf_debug_log
  *     │   └── vram_quota
  *     ├── pf/
  *     │   ├── ...
@@ -62,6 +63,7 @@ static int emit_choice(char *buf, int choice, const char * const *array, size_t 
  *     │       ├── exec_quantum_ms
  *     │       ├── preempt_timeout_us
  *     │       ├── sched_priority
+ *     │       ├── vf_debug_log
  *     │       └── vram_quota
  *     ├── vf2/
  *     :
@@ -136,6 +138,7 @@ static XE_SRIOV_DEV_ATTR_WO(NAME)
 DEFINE_SIMPLE_BULK_PROVISIONING_SRIOV_DEV_ATTR_WO(exec_quantum_ms, eq, u32);
 DEFINE_SIMPLE_BULK_PROVISIONING_SRIOV_DEV_ATTR_WO(preempt_timeout_us, pt, u32);
 DEFINE_SIMPLE_BULK_PROVISIONING_SRIOV_DEV_ATTR_WO(vram_quota, vram, u64);
+DEFINE_SIMPLE_BULK_PROVISIONING_SRIOV_DEV_ATTR_WO(vf_debug_log, debug_log, u32);
 
 static const char * const sched_priority_names[] = {
 	[GUC_SCHED_PRIORITY_LOW] = "low",
@@ -186,6 +189,7 @@ static struct attribute *bulk_profile_dev_attrs[] = {
 	&xe_sriov_dev_attr_preempt_timeout_us.attr,
 	&xe_sriov_dev_attr_sched_priority.attr,
 	&xe_sriov_dev_attr_vram_quota.attr,
+	&xe_sriov_dev_attr_vf_debug_log.attr,
 	NULL
 };
 
@@ -247,6 +251,7 @@ static XE_SRIOV_VF_ATTR(NAME)
 DEFINE_SIMPLE_PROVISIONING_SRIOV_VF_ATTR(exec_quantum_ms, eq, u32, "%u\n");
 DEFINE_SIMPLE_PROVISIONING_SRIOV_VF_ATTR(preempt_timeout_us, pt, u32, "%u\n");
 DEFINE_SIMPLE_PROVISIONING_SRIOV_VF_ATTR(vram_quota, vram, u64, "%llu\n");
+DEFINE_SIMPLE_PROVISIONING_SRIOV_VF_ATTR(vf_debug_log, debug_log, u32, "%u\n");
 
 static ssize_t xe_sriov_vf_attr_sched_priority_show(struct xe_device *xe, unsigned int vfid,
 						    char *buf)
@@ -294,6 +299,7 @@ static struct attribute *profile_vf_attrs[] = {
 	&xe_sriov_vf_attr_preempt_timeout_us.attr,
 	&xe_sriov_vf_attr_sched_priority.attr,
 	&xe_sriov_vf_attr_vram_quota.attr,
+	&xe_sriov_vf_attr_vf_debug_log.attr,
 	NULL
 };
 

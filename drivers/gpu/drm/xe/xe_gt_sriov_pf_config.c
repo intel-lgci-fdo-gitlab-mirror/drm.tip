@@ -2886,6 +2886,59 @@ int xe_gt_sriov_pf_config_set_fair_sched_locked(struct xe_gt *gt, unsigned int n
 	return result;
 }
 
+/**
+ * xe_gt_sriov_pf_config_set_debug_log_locked() - Set GuC log access for a VF.
+ * @gt: the PF GT, with the master mutex held
+ * @vfid: the VF identifier (not PFID)
+ * @enable: whether to allow access
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_config_set_debug_log_locked(struct xe_gt *gt, unsigned int vfid, bool enable)
+{
+	struct xe_gt_sriov_config *config = pf_pick_vf_config(gt, vfid);
+	int err;
+
+	xe_gt_assert(gt, IS_SRIOV_PF(gt_to_xe(gt)));
+
+	if (!xe_gt_sriov_pf_debug_log_supported(gt))
+		return 0;
+
+	err = pf_push_vf_cfg_u32(gt, vfid, GUC_KLV_VF_CFG_GUC_LOG_ENABLE_KEY, enable);
+	if (!err) {
+		config->debug_log = enable;
+		xe_gt_notice(gt, "VF%d: debug guc log feature %s\n", vfid,
+			     enable ? "enabled" : "disabled");
+	} else {
+		xe_gt_err(gt, "VF%d:  Error in %s debug guc log feature\n", vfid,
+			  enable ? "enabling" : "disabling");
+	}
+
+	return err;
+}
+
+/**
+ * xe_gt_sriov_pf_config_get_debug_log_locked() - Get provisioned GuC log access for a VF.
+ * @gt: the PF GT, with the master mutex held
+ * @vfid: the VF identifier (not PFID)
+ *
+ * Return: true if GuC log access is enabled.
+ */
+bool xe_gt_sriov_pf_config_get_debug_log_locked(struct xe_gt *gt, unsigned int vfid)
+{
+	return pf_pick_vf_config(gt, vfid)->debug_log;
+}
+
+static int pf_release_debug_log(struct xe_gt *gt, unsigned int vfid)
+{
+	int err;
+
+	err = xe_gt_sriov_pf_config_set_debug_log_locked(gt, vfid, false);
+	pf_pick_vf_config(gt, vfid)->debug_log = 0;
+
+	return err;
+}
+
 static int pf_provision_threshold(struct xe_gt *gt, unsigned int vfid,
 				  enum xe_guc_klv_threshold_index index, u32 value)
 {
@@ -2993,6 +3046,7 @@ static void pf_release_vf_config(struct xe_gt *gt, unsigned int vfid)
 	pf_release_config_dbs(gt, config);
 	pf_reset_config_sched(gt, config);
 	pf_reset_config_thresholds(gt, config);
+	pf_release_debug_log(gt, vfid);
 }
 
 /**

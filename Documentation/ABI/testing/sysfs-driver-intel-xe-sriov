@@ -160,6 +160,34 @@ Description:
 			-EIO if FW refuses to change the provisioning.
 
 
+What:		/sys/bus/pci/drivers/xe/.../sriov_admin/.bulk_profile/vf_debug_log
+What:		/sys/bus/pci/drivers/xe/.../sriov_admin/vf<n>/profile/vf_debug_log
+Date:		January 2027
+KernelVersion:	7.5
+Contact:	intel-xe@lists.freedesktop.org
+Description:
+		These attributes control whether a VF can access its own GuC log.
+		They are available only when all GTs support VF GuC logging
+		(GuC 70.85.0 or later). Access is disabled by default. This setting
+		does not enable debug state capture.
+
+		profile/vf_debug_log: (RW) bool
+			Enable or disable GuC log access for this VF. Reads return
+			0 or 1, or fail with -EUCLEAN if the GTs disagree.
+			This attribute is not available for the PF.
+
+		.bulk_profile/vf_debug_log: (WO) bool
+			Enable or disable GuC log access for all VFs.
+
+		Writes accept standard boolean values and may fail with:
+			-EINVAL if the value is malformed,
+			-EIO if FW refuses the change.
+
+		If a write fails, changes already applied to other GTs or VFs
+		are not rolled back. Releasing the VF configuration disables
+		log access.
+
+
 What:		/sys/bus/pci/drivers/xe/.../sriov_admin/vf<n>/stop
 Date:		October 2025
 KernelVersion:	6.19
