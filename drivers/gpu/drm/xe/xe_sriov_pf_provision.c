@@ -6,7 +6,9 @@
 #include "xe_assert.h"
 #include "xe_device.h"
 #include "xe_gt_sriov_pf_config.h"
+#include "xe_gt_sriov_pf_helpers.h"
 #include "xe_gt_sriov_pf_policy.h"
+#include "xe_gt_sriov_printk.h"
 #include "xe_lmtt.h"
 #include "xe_sriov.h"
 #include "xe_sriov_pf_helpers.h"
@@ -33,6 +35,26 @@ static bool pf_auto_provisioning_mode(struct xe_device *xe)
 	return xe->sriov.pf.provision.mode == XE_SRIOV_PROVISIONING_MODE_AUTO;
 }
 
+static int pf_set_error_capture_locked(struct xe_gt *gt, unsigned int num_vfs)
+{
+	int err;
+	unsigned int n;
+
+	if (!xe_gt_sriov_pf_debug_log_supported(gt))
+		return 0;
+
+	for (n = 1; n <= num_vfs; n++) {
+		err = xe_gt_sriov_pf_config_set_error_capture_locked(gt, n, true);
+
+		if (err) {
+			xe_gt_sriov_err(gt, "Error enabling error state capture to VF%d\n", n);
+			break;
+		}
+	}
+
+	return err;
+}
+
 static int pf_provision_vfs(struct xe_device *xe, unsigned int num_vfs)
 {
 	struct xe_gt *gt;
@@ -43,6 +65,8 @@ static int pf_provision_vfs(struct xe_device *xe, unsigned int num_vfs)
 	lockdep_assert_held(xe_sriov_pf_master_mutex(xe));
 
 	for_each_gt(gt, xe, id) {
+		err = pf_set_error_capture_locked(gt, num_vfs);
+		result = result ?: err;
 		err = xe_gt_sriov_pf_config_set_fair_sched_locked(gt, num_vfs);
 		result = result ?: err;
 		err = xe_gt_sriov_pf_config_set_fair_locked(gt, VFID(1), num_vfs);
