@@ -677,6 +677,16 @@ int xe_guc_opt_in_features_enable(struct xe_guc *guc)
 	    guc_to_gt(guc)->info.has_sem64)
 		klvs[count++] = PREP_GUC_KLV_TAG(OPT_IN_FEATURE_SEMAPHORE_INSTRUCTION_FIELDS_CHECK);
 
+	/*
+	 * The context fatal error notification opt-in was added in GuC
+	 * v70.84.0, which maps to compatibility version v1.47.0. Only
+	 * multi-queue contexts can report a fatal error, so skip GTs without
+	 * them.
+	 */
+	if (xe_gt_has_multi_queue(guc_to_gt(guc)) &&
+	    GUC_SUBMIT_VER(guc) >= MAKE_GUC_VER(1, 47, 0))
+		klvs[count++] = PREP_GUC_KLV_TAG(OPT_IN_FEATURE_CONTEXT_FATAL_ERROR_NOTIFICATION);
+
 	if (count) {
 		xe_assert(xe, count <= OPT_IN_MAX_DWORDS);
 

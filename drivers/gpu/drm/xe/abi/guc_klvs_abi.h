@@ -176,6 +176,12 @@ enum  {
  *      from the CSB. If the check fails, the GuC removes the context, marks it
  *      as not runnable and notifies the driver via G2H message
  *      GUC_ACTION_GUC2HOST_CONTEXT_INVALID_SEMAPHORE_INSTRUCTION_FIELD.
+ *
+ * _`GUC_KLV_OPT_IN_FEATURE_CONTEXT_FATAL_ERROR_NOTIFICATION` : 0x400B
+ *      Enable the GuC to send a GUC_ACTION_GUC2HOST_CONTEXT_FATAL_ERROR G2H
+ *      when a context encounters a fatal error and cannot continue to run,
+ *      instead of resetting the engine on its own. The GuC will not modify the
+ *      erroring context's state.
  */
 
 #define GUC_KLV_OPT_IN_FEATURE_EXT_CAT_ERR_TYPE_KEY 0x4001
@@ -189,6 +195,9 @@ enum  {
 
 #define GUC_KLV_OPT_IN_FEATURE_SEMAPHORE_INSTRUCTION_FIELDS_CHECK_KEY 0x400A
 #define GUC_KLV_OPT_IN_FEATURE_SEMAPHORE_INSTRUCTION_FIELDS_CHECK_LEN 0u
+
+#define GUC_KLV_OPT_IN_FEATURE_CONTEXT_FATAL_ERROR_NOTIFICATION_KEY 0x400B
+#define GUC_KLV_OPT_IN_FEATURE_CONTEXT_FATAL_ERROR_NOTIFICATION_LEN 0u
 
 /**
  * DOC: GuC Scheduling Policies KLVs

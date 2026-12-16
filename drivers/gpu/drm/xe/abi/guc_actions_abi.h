@@ -144,6 +144,7 @@ enum xe_guc_action {
 	XE_GUC_ACTION_NOTIFY_MULTI_QUEUE_CONTEXT_CGP_SYNC_DONE = 0x4604,
 	XE_GUC_ACTION_NOTIFY_MULTI_QUEUE_CGP_CONTEXT_ERROR = 0x4605,
 	XE_GUC_ACTION_NOTIFY_CONTEXT_INVALID_SEMAPHORE_INSTRUCTION_FIELD = 0x460B,
+	XE_GUC_ACTION_NOTIFY_CONTEXT_FATAL_ERROR = 0x460C,
 	XE_GUC_ACTION_CLIENT_SOFT_RESET = 0x5507,
 	XE_GUC_ACTION_SET_ENG_UTIL_BUFF = 0x550A,
 	XE_GUC_ACTION_SET_DEVICE_ENGINE_ACTIVITY_BUFFER = 0x550C,
@@ -285,5 +286,21 @@ enum xe_guc_g2g_type {
 
 /* invalid type for XE_GUC_ACTION_NOTIFY_MEMORY_CAT_ERROR */
 #define XE_GUC_CAT_ERR_TYPE_INVALID 0xdeadbeef
+
+/*
+ * XE_GUC_ACTION_NOTIFY_CONTEXT_FATAL_ERROR message layout:
+ * msg[0]=ErrorType, msg[1]=ErrorContextIndex
+ */
+#define XE_GUC_ACTION_NOTIFY_CONTEXT_FATAL_ERROR_DATA_LEN 2
+
+/* Values for XE_GUC_ACTION_NOTIFY_CONTEXT_FATAL_ERROR ErrorType */
+enum xe_guc_ctx_fatal_error_type {
+	/*
+	 * Watchdog timeout error in a multi-queue context with more than one
+	 * active queue. ErrorContextIndex is the primary (Q0) context of the
+	 * multi-queue group.
+	 */
+	XE_GUC_CTX_FATAL_ERR_TYPE_MULTI_QUEUE_WATCHDOG_TIMEOUT = 0x1,
+};
 
 #endif

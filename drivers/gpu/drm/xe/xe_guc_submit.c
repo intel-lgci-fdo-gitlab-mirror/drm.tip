@@ -3762,6 +3762,56 @@ int xe_guc_exec_queue_cgp_context_error_handler(struct xe_guc *guc, u32 *msg,
 }
 
 /**
+ * xe_guc_exec_queue_context_fatal_error_handler - Context fatal error handler
+ * @guc: guc
+ * @msg: message from GuC
+ * @len: length of message
+ *
+ * Handle a GuC notification that a context hit a fatal error. Unlike an
+ * engine reset, the GuC leaves the context running on the hardware.
+ *
+ * Return: 0 on success, -EPROTO for malformed messages.
+ */
+int xe_guc_exec_queue_context_fatal_error_handler(struct xe_guc *guc, u32 *msg,
+						  u32 len)
+{
+	struct xe_gt *gt = guc_to_gt(guc);
+	struct xe_exec_queue *q;
+	u32 type, guc_id;
+
+	if (unlikely(len < XE_GUC_ACTION_NOTIFY_CONTEXT_FATAL_ERROR_DATA_LEN))
+		return -EPROTO;
+
+	type = msg[0];
+	guc_id = msg[1];
+
+	/* Other types are reserved for future use and must be ignored */
+	if (type != XE_GUC_CTX_FATAL_ERR_TYPE_MULTI_QUEUE_WATCHDOG_TIMEOUT)
+		return 0;
+
+	q = g2h_exec_queue_lookup(guc, guc_id);
+	if (unlikely(!q))
+		return -EPROTO;
+
+	if (unlikely(!xe_exec_queue_is_multi_queue_primary(q))) {
+		xe_gt_err(gt, "Context fatal error: guc_id=%d is not a multi-queue primary",
+			  guc_id);
+		return -EPROTO;
+	}
+
+	xe_gt_info(gt,
+		   "Context fatal error: multi-queue watchdog timeout, class=%s, logical_mask=0x%x, guc_id=%d",
+		   xe_hw_engine_class_to_str(q->class), q->logical_mask, guc_id);
+
+	trace_xe_exec_queue_context_fatal_error(q);
+
+	/* Still on the HW: the timeout handler takes it off before fences signal */
+	xe_guc_exec_queue_reset_trigger_cleanup(q);
+
+	return 0;
+}
+
+/**
  * xe_guc_exec_queue_cgp_sync_done_handler - CGP synchronization done handler
  * @guc: guc
  * @msg: message indicating CGP sync done
