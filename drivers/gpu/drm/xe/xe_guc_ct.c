@@ -1891,6 +1891,9 @@ static int process_g2h_msg(struct xe_guc_ct *ct, u32 *msg, u32 len)
 	case GUC_ACTION_GUC2PF_ADVERSE_EVENT:
 		ret = xe_gt_sriov_pf_monitor_process_guc2pf(gt, hxg, hxg_len);
 		break;
+	case GUC_ACTION_GUC2VF_NOTIFY_GUC_LOG_READY:
+		ret = xe_guc_log_vf_handler(&guc->log, payload, adj_len);
+		break;
 	case XE_GUC_ACTION_NOTIFY_CRASH_DUMP_POSTED:
 		guc_handle_crash_dump_msg(ct);
 		break;

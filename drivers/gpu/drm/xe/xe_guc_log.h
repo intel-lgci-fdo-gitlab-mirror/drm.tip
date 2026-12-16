@@ -56,7 +56,7 @@ struct xe_gt;
 #define GUC_LOG_LEVEL_MAX GUC_VERBOSITY_TO_LOG_LEVEL(GUC_LOG_VERBOSITY_MAX)
 
 int xe_guc_log_init(struct xe_guc_log *log);
-void xe_guc_log_print(struct xe_guc_log *log, struct drm_printer *p);
+int xe_guc_log_print(struct xe_guc_log *log, struct drm_printer *p);
 void xe_guc_log_print_lfd(struct xe_guc_log *log, struct drm_printer *p);
 void xe_guc_log_print_dmesg(struct xe_guc_log *log);
 struct xe_guc_log_snapshot *xe_guc_log_snapshot_capture(struct xe_guc_log *log, bool atomic);
@@ -83,4 +83,7 @@ bool xe_guc_check_log_buf_overflow(struct xe_guc_log *log,
 
 bool xe_guc_log_vf_supported(struct xe_guc_log *log);
 int xe_guc_log_init_vf(struct xe_guc_log *log);
+int xe_guc_log_vf_handler(struct xe_guc_log *log, u32 *msg, u32 len);
+int xe_guc_log_vf_request_snapshot(struct xe_guc_log *log);
+
 #endif

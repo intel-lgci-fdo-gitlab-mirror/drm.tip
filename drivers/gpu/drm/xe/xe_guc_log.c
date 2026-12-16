@@ -13,6 +13,7 @@
 #include <linux/utsname.h>
 #include <drm/drm_managed.h>
 
+#include "abi/guc_actions_sriov_abi.h"
 #include "abi/guc_lfd_abi.h"
 #include "regs/xe_guc_regs.h"
 #include "xe_bo.h"
@@ -22,6 +23,7 @@
 #include "xe_gt_sriov_printk.h"
 #include "xe_gt_types.h"
 #include "xe_guc.h"
+#include "xe_guc_ct.h"
 #include "xe_map.h"
 #include "xe_mmio.h"
 #include "xe_module.h"
@@ -224,8 +226,15 @@ struct xe_guc_log_snapshot *xe_guc_log_snapshot_capture(struct xe_guc_log *log, 
 
 	snapshot->ktime = ktime_get_boottime_ns();
 	snapshot->level = log->level;
-	snapshot->ver_found = guc->fw.versions.found[XE_UC_FW_VER_RELEASE];
-	snapshot->ver_want = guc->fw.versions.wanted;
+
+	if (!IS_SRIOV_VF(xe)) {
+		snapshot->ver_found = guc->fw.versions.found[XE_UC_FW_VER_RELEASE];
+		snapshot->ver_want = guc->fw.versions.wanted;
+	} else {
+		snapshot->ver_found = gt->sriov.vf.guc_version;
+		snapshot->ver_want = gt->sriov.vf.wanted_guc_version;
+	}
+
 	snapshot->path = guc->fw.path;
 
 	return snapshot;
@@ -781,15 +790,67 @@ void xe_guc_log_print_dmesg(struct xe_guc_log *log)
 	drm_printf(&lp, "Done.\n");
 }
 
+static size_t guc_log_vf_size(struct xe_guc_log *log)
+{
+	return xe_guc_log_vf_supported(log) ? xe_bo_size(log->bo) : 0;
+}
+
+static int guc_log_vf_capture(struct xe_guc_log *log, struct drm_printer *p)
+{
+	size_t size = guc_log_vf_size(log);
+	struct seq_file *m = p->arg;
+	char *buf;
+
+	if (!IS_SRIOV_VF(log_to_xe(log)))
+		return 0;
+
+	size = guc_log_vf_size(log);
+	if (!size) {
+		drm_printf(p, "GuC log capture from VF is not supported!!!\n");
+		return -EOPNOTSUPP;
+	}
+
+#if IS_ENABLED(CONFIG_DRM_XE_COMPRESS_DUMP)
+	size = max(size, zstd_compress_bound(size));
+#endif
+
+	/*
+	 * Check the remaining space before asking the GuC to copy the log.
+	 * seq_file treats an exactly full buffer as overflow. Mark it as
+	 * overflowed and return -EFBIG to skip capture on this pass rather
+	 * than request a new snapshot each time seq_file grows the buffer.
+	 */
+	if (seq_get_buf(m, &buf) <= size) {
+		seq_commit(m, -1);
+		return -EFBIG;
+	}
+
+	return xe_guc_log_vf_request_snapshot(log);
+}
 /**
  * xe_guc_log_print - dump a copy of the GuC log to some useful location
  * @log: GuC log structure
  * @p: the printer object to output to
  */
-void xe_guc_log_print(struct xe_guc_log *log, struct drm_printer *p)
+int xe_guc_log_print(struct xe_guc_log *log, struct drm_printer *p)
 {
 	struct xe_guc_log_snapshot *snapshot;
 	struct xe_gt *gt = log_to_gt(log);
+	int err;
+
+	err = guc_log_vf_capture(log, p);
+	if (err == -EOPNOTSUPP || err == -EFBIG) {
+		/*
+		 * Unsupported capture has already printed a message. On -EFBIG,
+		 * return success so seq_file retries the overflowed buffer
+		 * instead of passing the error to the reader.
+		 */
+		return 0;
+	} else if (err) {
+		/* Error during Guc Log capture. So, just return from here */
+		drm_printf(p, "Capturing Guc log failed with error: %d\n", err);
+		return 0;
+	}
 
 	drm_printf(p, "**** GuC Log ****\n");
 
@@ -797,6 +858,8 @@ void xe_guc_log_print(struct xe_guc_log *log, struct drm_printer *p)
 	drm_printf(p, "CS reference clock: %u\n", gt->info.reference_clock);
 	xe_guc_log_snapshot_print(snapshot, p, gt);
 	xe_guc_log_snapshot_free(snapshot);
+
+	return 0;
 }
 
 /**
@@ -863,9 +926,19 @@ int xe_guc_log_init(struct xe_guc_log *log)
 	struct xe_tile *tile = gt_to_tile(gt);
 	size_t size = guc_log_size(gt);
 	struct xe_bo *bo;
+	int err;
 
 	if (!size)
 		return 0;
+
+	if (IS_SRIOV_VF(xe)) {
+		err = drmm_mutex_init(&xe->drm, &log->vf_log_capture_lock);
+		if (err) {
+			gt->sriov.vf.debug_log.guc_log_enabled = false;
+			return err;
+		}
+		init_completion(&log->vf_log_ready);
+	}
 
 	bo = xe_managed_bo_create_pin_map(xe, tile, size,
 					  XE_BO_FLAG_SYSTEM |
@@ -938,3 +1011,100 @@ int xe_guc_log_init_vf(struct xe_guc_log *log)
 
 	return xe_gt_sriov_vf_register_guc_log_buff(gt, xe_bo_ggtt_addr(bo));
 }
+
+/**
+ * xe_guc_log_vf_handler - Handle GuC notifications for VF log messages
+ * @log: The log object.
+ * @msg: The message received from the GuC.
+ * @len: The length of the message.
+ *
+ * Return: 0 on success, or a negative error code on failure.
+ */
+int xe_guc_log_vf_handler(struct xe_guc_log *log, u32 *msg, u32 len)
+{
+	xe_gt_assert(log_to_gt(log), IS_SRIOV_VF(log_to_xe(log)));
+
+	if (READ_ONCE(log->vf_log_ready.done))
+		complete(&log->vf_log_ready);
+
+	return 0;
+}
+
+static int guc_log_vf_request_snapshot_mmio_locked(struct xe_guc_log *log)
+{
+	struct xe_guc *guc = log_to_guc(log);
+	struct xe_gt *gt = log_to_gt(log);
+	int ret;
+	u32 request[GUC_HXG_REQUEST_MSG_MIN_LEN] = {
+		FIELD_PREP(GUC_HXG_MSG_0_ORIGIN, GUC_HXG_ORIGIN_HOST) |
+			FIELD_PREP(GUC_HXG_MSG_0_TYPE,  GUC_HXG_TYPE_REQUEST) |
+			FIELD_PREP(GUC_HXG_REQUEST_MSG_0_ACTION,
+				   GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS_MMIO),
+	};
+
+	xe_gt_assert(gt, IS_SRIOV_VF(gt_to_xe(gt)));
+	xe_gt_info(gt, "Requesting Guc log using MMIO mode\n");
+
+	ret = xe_guc_mmio_send(guc, request, ARRAY_SIZE(request));
+
+	return ret > 0 ? -EPROTO : ret;
+}
+
+#define GUC_LOG_VF_READY_TIMEOUT	(2 * HZ)
+static int guc_log_vf_request_snapshot_ct_locked(struct xe_guc_log *log)
+{
+	struct xe_guc *guc = log_to_guc(log);
+	struct xe_gt *gt = log_to_gt(log);
+	int ret;
+	u32 action[] = {
+		GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS,
+	};
+
+	xe_gt_assert(gt, IS_SRIOV_VF(gt_to_xe(gt)));
+	xe_gt_info(gt, "Requesting Guc log using CTB mode\n");
+
+	reinit_completion(&log->vf_log_ready);
+	ret = xe_guc_ct_send(&guc->ct, action, ARRAY_SIZE(action), 0, 0);
+	if (ret < 0) {
+		xe_gt_err(gt, "Failed to request GuC log snapshot from GuC: %d\n", ret);
+		return ret;
+	}
+
+	ret = wait_for_completion_interruptible_timeout(&log->vf_log_ready,
+							GUC_LOG_VF_READY_TIMEOUT);
+	if (ret == -ERESTARTSYS) {
+		xe_gt_err(gt, "Guc log capture is interrupted!\n");
+		return -ERESTART;
+	} else if (ret) {
+		xe_gt_err(gt, "Timedout waiting for Guc log capture!\n");
+		return -ETIMEDOUT;
+	}
+	return 0;
+}
+
+/**
+ * xe_guc_log_vf_request_snapshot - Request GuC log from the VF.
+ * @log: The log object.
+ *
+ * If CTB mode is enabled, it will use the CTB method; otherwise,
+ * it will use MMIO.
+ *
+ * Return: 0 on success, or a negative error code on failure.
+ */
+int xe_guc_log_vf_request_snapshot(struct xe_guc_log *log)
+{
+	struct xe_guc *guc = log_to_guc(log);
+
+	xe_gt_assert(guc_to_gt(guc), IS_SRIOV_VF(guc_to_xe(guc)));
+
+	if (!xe_guc_log_vf_supported(log))
+		return 0;
+
+	guard(mutex)(&log->vf_log_capture_lock);
+
+	if (xe_guc_ct_enabled(&guc->ct))
+		return guc_log_vf_request_snapshot_ct_locked(log);
+	else
+		return guc_log_vf_request_snapshot_mmio_locked(log);
+}
+

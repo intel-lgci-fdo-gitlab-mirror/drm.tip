@@ -6,6 +6,8 @@
 #ifndef _XE_GUC_LOG_TYPES_H_
 #define _XE_GUC_LOG_TYPES_H_
 
+#include <linux/completion.h>
+#include <linux/mutex.h>
 #include <linux/types.h>
 #include "abi/guc_log_abi.h"
 
@@ -72,6 +74,10 @@ struct xe_guc_log {
 		u32 overflow;
 		u32 flush;
 	} stats[GUC_LOG_BUFFER_TYPE_MAX];
+	/** @vf_log_capture_lock: serializes VF log requests. */
+	struct mutex vf_log_capture_lock;
+	/** @vf_log_ready: signalled when GuC notifies the VF that log is ready */
+	struct completion vf_log_ready;
 };
 
 #endif
