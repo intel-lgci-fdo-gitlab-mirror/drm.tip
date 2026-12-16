@@ -2073,9 +2073,6 @@ xe_guc_capture_get_matching_and_lock(struct xe_exec_queue *q)
 	if (!xe_device_uc_enabled(xe))
 		return NULL;
 
-	if (IS_SRIOV_VF(xe))
-		return NULL;
-
 	ss = &xe->devcoredump.snapshot;
 	if (ss->matched_node && ss->matched_node->source == XE_ENGINE_CAPTURE_SOURCE_GUC)
 		return ss->matched_node;
@@ -2127,9 +2124,6 @@ xe_engine_snapshot_capture_for_queue(struct xe_exec_queue *q)
 	struct xe_hw_engine *hwe;
 	enum xe_hw_engine_id id;
 	u32 adj_logical_mask = q->logical_mask;
-
-	if (IS_SRIOV_VF(xe))
-		return;
 
 	for_each_hw_engine(hwe, q->gt, id) {
 		if (hwe->class != q->hwe->class ||
