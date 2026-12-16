@@ -506,49 +506,78 @@ static void get_offline_list(struct xe_device *xe)
 			      &response, sizeof(response), &response.common, false);
 }
 
+static inline const char *action_to_str(enum xe_ras_config_action action)
+{
+	return action == XE_RAS_CONFIG_ACTION_GET ? "get" : "set";
+}
+
+static int ras_config(struct xe_device *xe, enum xe_ras_config config,
+		      enum xe_ras_config_action action)
+{
+	struct xe_sysctrl_mailbox_command command = {0};
+	struct xe_ras_config_response response = {0};
+	struct xe_ras_config_request request = {0};
+	size_t len;
+	int ret;
+
+	request.config = config;
+	request.action = action;
+
+	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_RAS_CONFIG,
+				  &request, sizeof(request), &response, sizeof(response));
+
+	guard(xe_pm_runtime)(xe);
+	ret = xe_sysctrl_send_command(&xe->sc, &command, &len);
+	if (ret) {
+		xe_err(xe, "sysctrl: failed to %s config %u: %d\n", action_to_str(action), config,
+		       ret);
+		return ret;
+	}
+
+	if (len != sizeof(response)) {
+		xe_err(xe, "sysctrl: unexpected %s config response length %zu (expected %zu)\n",
+		       action_to_str(action), len, sizeof(response));
+		return -EIO;
+	}
+
+	ret = ras_status_to_errno(response.status);
+	if (ret) {
+		xe_err(xe, "sysctrl: %s config command failed with status %#x\n",
+		       action_to_str(action), response.status);
+		return ret;
+	}
+
+	if (response.size)
+		xe_dbg(xe, "[RAS]: %s config %u, data (%u bytes): %*ph\n",
+		       action_to_str(response.action), response.config, response.size,
+		       (int)min_t(size_t, response.size, sizeof(response.data)), response.data);
+
+	return 0;
+}
+
 static void ras_usp_aer_init(struct xe_device *xe)
 {
 	struct pci_dev *pdev = to_pci_dev(xe->drm.dev);
+	enum xe_ras_config config;
 	struct pci_dev *usp;
-	u16 aer_cap;
-	u32 status;
+	int ret;
 
 	usp = xe_pci_get_usp_dev(pdev);
 	if (!usp)
 		return;
 
-	aer_cap = pci_find_ext_capability(usp, PCI_EXT_CAP_ID_ERR);
-	if (!aer_cap) {
-		dev_warn(&usp->dev, "AER capability unavailable\n");
+	config = XE_RAS_CONFIG_USP_AER_UNCOR_INTERNAL_NONFATAL;
+
+	/* Downgrade and unmask AER uncorrectable internal non-fatal errors of USP */
+	ret = ras_config(xe, config, XE_RAS_CONFIG_ACTION_SET);
+	if (ret)
 		return;
-	}
 
-	/*
-	 * Clear any stale Uncorrectable Internal Error Status event in Uncorrectable Error
-	 * Status Register.
-	 */
-	pci_read_config_dword(usp, aer_cap + PCI_ERR_UNCOR_STATUS, &status);
-	if (status & PCI_ERR_UNC_INTN)
-		pci_write_config_dword(usp, aer_cap + PCI_ERR_UNCOR_STATUS, PCI_ERR_UNC_INTN);
+	/* Read the configuration */
+	ret = ras_config(xe, config, XE_RAS_CONFIG_ACTION_GET);
+	if (ret)
+		return;
 
-	/*
-	 * All errors are steered to USP which is a PCIe AER Compliant device.
-	 * Downgrade all the errors to non-fatal to prevent PCIe bus driver
-	 * from triggering a Secondary Bus Reset (SBR). This allows error
-	 * detection, containment and recovery in the driver.
-	 *
-	 * The Uncorrectable Error Severity Register has the 'Uncorrectable
-	 * Internal Error Severity' set to fatal by default. Set this to
-	 * non-fatal and unmask the error.
-	 */
-
-	/* Downgrade Uncorrectable Internal Error to non-fatal */
-	pci_clear_and_set_config_dword(usp, aer_cap + PCI_ERR_UNCOR_SEVER, PCI_ERR_UNC_INTN, 0);
-
-	/* Unmask Uncorrectable Internal Error */
-	pci_clear_and_set_config_dword(usp, aer_cap + PCI_ERR_UNCOR_MASK, PCI_ERR_UNC_INTN, 0);
-
-	pci_save_state(usp);
 	dev_dbg(&usp->dev, "Uncorrectable Internal Errors downgraded and unmasked\n");
 }
 
