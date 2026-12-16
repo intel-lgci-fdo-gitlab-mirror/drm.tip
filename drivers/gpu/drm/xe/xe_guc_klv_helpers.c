@@ -39,6 +39,10 @@ const char *xe_guc_klv_key_to_string(u16 key)
 		return "group_scheduling_available";
 	case GUC_KLV_GLOBAL_CFG_NUM_PAGING_ENGINE_INSTANCES_KEY:
 		return "num_paging_engine_instances";
+	case GUC_KLV_GLOBAL_CFG_GUC_LOG_BUFF_SIZE_KEY:
+		return "guc_log_buff_size";
+	case GUC_KLV_GLOBAL_CFG_GUC_DEBUG_CAPTURE_BUFF_SIZE_KEY:
+		return "guc_debug_capture_buff_size";
 	/* VGT POLICY keys */
 	case GUC_KLV_VGT_POLICY_SCHED_IF_IDLE_KEY:
 		return "sched_if_idle";
@@ -75,6 +79,10 @@ const char *xe_guc_klv_key_to_string(u16 key)
 		return "sched_groups_exec_quantum";
 	case GUC_KLV_VF_CFG_ENGINE_GROUP_PREEMPT_TIMEOUT_KEY:
 		return "sched_groups_preempt_timeout";
+	case GUC_KLV_VF_CFG_GUC_LOG_ENABLE_KEY:
+		return "guc_log_enable";
+	case GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE_KEY:
+		return "debug_state_capture_enable";
 
 	/* VF CFG threshold keys */
 #define define_threshold_key_to_string_case(TAG, NAME, ...)	\

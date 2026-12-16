@@ -703,4 +703,132 @@
 #define VF2GUC_RESFIX_START_RESPONSE_MSG_LEN		GUC_HXG_RESPONSE_MSG_MIN_LEN
 #define VF2GUC_RESFIX_START_RESPONSE_MSG_0_MBZ		GUC_HXG_RESPONSE_MSG_0_DATA0
 
+/**
+ * GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS - Request GuC logs from the GuC firmware
+ *
+ * This message must be sent as `CTB HXG Message`_.
+ *
+ * Available since GuC VF compatibility 1.48.0.
+ *
+ *  +---+-------+--------------------------------------------------------------+
+ *  |   | Bits  | Description                                                  |
+ *  +===+=======+==============================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_HOST_                                |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_REQUEST_                                 |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 27:16 | DATA0 = MBZ                                                  |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 15:0  | ACTION = `GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS` = 0x5511       |
+ *  +---+-------+--------------------------------------------------------------+
+ *
+ *  +---+-------+--------------------------------------------------------------+
+ *  |   | Bits  | Description                                                  |
+ *  +===+=======+==============================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_GUC_                                 |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_RESPONSE_SUCCESS_                        |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   |  27:0 | DATA0 = MBZ                                                  |
+ *  +---+-------+--------------------------------------------------------------+
+ */
+#define GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS			0x5511u
+
+#define VF2GUC_REQUEST_GUC_LOGS_REQUEST_MSG_LEN		GUC_HXG_REQUEST_MSG_MIN_LEN
+#define VF2GUC_REQUEST_GUC_LOGS_REQUEST_MSG_0_MBZ		GUC_HXG_REQUEST_MSG_0_DATA0
+
+#define VF2GUC_REQUEST_GUC_LOGS_RESPONSE_MSG_LEN		GUC_HXG_RESPONSE_MSG_MIN_LEN
+#define VF2GUC_REQUEST_GUC_LOGS_RESPONSE_MSG_0_MBZ		GUC_HXG_RESPONSE_MSG_0_DATA0
+
+/**
+ * GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS_MMIO - Request GuC logs from the GuC firmware via MMIO
+ *
+ * This message must be sent as `MMIO HXG Message`_.
+ *
+ * Available since GuC VF compatibility 1.48.0.
+ *
+ *  +---+-------+--------------------------------------------------------------+
+ *  |   | Bits  | Description                                                  |
+ *  +===+=======+==============================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_HOST_                                |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_REQUEST_                                 |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 27:16 | DATA0 = MBZ                                                  |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 15:0  | ACTION = `GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS_MMIO` = 0x5512  |
+ *  +---+-------+--------------------------------------------------------------+
+ *
+ *  +---+-------+--------------------------------------------------------------+
+ *  |   | Bits  | Description                                                  |
+ *  +===+=======+==============================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_GUC_                                 |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_RESPONSE_SUCCESS_                        |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   |  27:0 | DATA0 = MBZ                                                  |
+ *  +---+-------+--------------------------------------------------------------+
+ */
+#define GUC_ACTION_VF2GUC_REQUEST_GUC_LOGS_MMIO		0x5512u
+
+#define VF2GUC_REQUEST_GUC_LOGS_MMIO_REQUEST_MSG_LEN		GUC_HXG_REQUEST_MSG_MIN_LEN
+#define VF2GUC_REQUEST_GUC_LOGS_MMIO_REQUEST_MSG_0_MBZ		GUC_HXG_REQUEST_MSG_0_DATA0
+
+#define VF2GUC_REQUEST_GUC_LOGS_MMIO_RESPONSE_MSG_LEN		GUC_HXG_RESPONSE_MSG_MIN_LEN
+#define VF2GUC_REQUEST_GUC_LOGS_MMIO_RESPONSE_MSG_0_MBZ	GUC_HXG_RESPONSE_MSG_0_DATA0
+
+/**
+ * GUC_ACTION_GUC2VF_NOTIFY_GUC_LOG_READY - Notify the VF that GuC logs are ready
+ *
+ * This G2H message must be sent as `CTB HXG Message`_.
+ *
+ * Available since GuC VF compatibility 1.48.0.
+ *
+ * Response message format:
+ *  +---+-------+--------------------------------------------------------------+
+ *  |   | Bits  | Description                                                  |
+ *  +===+=======+==============================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_GUC_                                 |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_EVENT_                                   |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 27:16 | DATA0 = MBZ                                                  |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   |  15:0 | ACTION = _`GUC_ACTION_GUC2VF_NOTIFY_GUC_LOG_READY` = 0x5513  |
+ *  +---+-------+--------------------------------------------------------------+
+ */
+
+#define GUC_ACTION_GUC2VF_NOTIFY_GUC_LOG_READY			0x5513u
+
+#define GUC2VF_NOTIFY_GUC_LOG_READY_MSG_LEN			GUC_HXG_REQUEST_MSG_MIN_LEN
+#define GUC2VF_NOTIFY_GUC_LOG_READY_MSG_0_MBZ			GUC_HXG_REQUEST_MSG_0_DATA0
+
+#define GUC2PF_RELAY_FROM_VF_EVENT_MSG_0_MBZ			GUC_HXG_EVENT_MSG_0_DATA0
+
+/**
+ * GUC_ACTION_GUC2VF_NOTIFY_DEBUG_STATE_CAPTURE - Notify the VF that debug state capture is ready
+ *
+ * This G2H message must be sent as `CTB HXG Message`_.
+ *
+ * Available since GuC VF compatibility 1.48.0.
+ *
+ * Response message format:
+ *  +---+-------+-----------------------------------------------------------------------+
+ *  |   | Bits  | Description                                                           |
+ *  +===+=======+=======================================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_GUC_                                          |
+ *  |   +-------+-----------------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_EVENT_                                            |
+ *  |   +-------+-----------------------------------------------------------------------+
+ *  |   | 27:16 | DATA0 = MBZ                                                           |
+ *  |   +-------+-----------------------------------------------------------------------+
+ *  |   |  15:0 | ACTION = _`GUC_ACTION_GUC2VF_NOTIFY_DEBUG_STATE_CAPTURE` = 0x5514     |
+ *  +---+-------+-----------------------------------------------------------------------+
+ */
+
+#define GUC_ACTION_GUC2VF_NOTIFY_DEBUG_STATE_CAPTURE		0x5514u
+
+#define GUC2VF_NOTIFY_DEBUG_STATE_CAPTURE_MSG_LEN		GUC_HXG_REQUEST_MSG_MIN_LEN
+#define GUC2VF_NOTIFY_DEBUG_STATE_CAPTURE_MSG_0_MBZ		GUC_HXG_REQUEST_MSG_0_DATA0
+
 #endif

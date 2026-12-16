@@ -59,6 +59,22 @@
  *      Paging engine logical instances are guaranteed to be dense starting at
  *      index 0.
  *      Requires GuC ABI 1.36+
+ *
+ * _`GUC_KLV_GLOBAL_CFG_GUC_LOG_BUFF_SIZE` : 0x3004
+ *	Reports the required GuC log buffer size in bytes that a VF must allocate
+ *	for its GuC log buffer. VF should query this KLV before registering the
+ *	log buffer address to determine the correct allocation size. A returned
+ *	value of 0 indicates that GuC log access has not been enabled for the VF.
+ *	Requires GuC ABI 1.48+
+ *
+ * _`GUC_KLV_GLOBAL_CFG_GUC_DEBUG_CAPTURE_BUFF_SIZE` : 0x3005
+ *	Reports the required debug state capture buffer size in bytes that a VF
+ *	must allocate for its debug state capture buffer. VF should query this
+ *	KLV before registering the debug state capture buffer address to determine
+ *	the correct allocation size.
+ *	A returned value of 0 indicates that access to debug state capture is not
+ *	available because debug state capture has not been enabled for the VF.
+ *	Requires GuC ABI 1.48+
  */
 
 #define GUC_KLV_GLOBAL_CFG_GMD_ID_KEY			0x3000u
@@ -69,6 +85,35 @@
 
 #define GUC_KLV_GLOBAL_CFG_NUM_PAGING_ENGINE_INSTANCES_KEY	0x3003u
 #define GUC_KLV_GLOBAL_CFG_NUM_PAGING_ENGINE_INSTANCES_LEN	1u
+
+#define GUC_KLV_GLOBAL_CFG_GUC_LOG_BUFF_SIZE_KEY		0x3004u
+#define GUC_KLV_GLOBAL_CFG_GUC_LOG_BUFF_SIZE_LEN		1u
+
+#define GUC_KLV_GLOBAL_CFG_GUC_DEBUG_CAPTURE_BUFF_SIZE_KEY	0x3005u
+#define GUC_KLV_GLOBAL_CFG_GUC_DEBUG_CAPTURE_BUFF_SIZE_LEN	1u
+
+/**
+ * DOC: GuC VF Configuration KLVs
+ *
+ * `GUC_KLV_VF_CFG_`_ keys available for use with HOST2GUC_VF_CFG_.
+ *
+ * _`GUC_KLV_VF_CFG_GUC_LOG_ENABLE` : 0x0600
+ *	This KLV is configured only by PF to enable GuC log access for a specific
+ *	VF during provisioning. When set, GuC log access is enabled for this VF
+ *	and when cleared, GuC log access is disabled by default.
+ *
+ * _`GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE` : 0x0601
+ *	This KLV is configured only by PF to enable debug state capture for a
+ *	specific VF during provisioning. When set, debug state capture is enabled
+ *	for this VF and when cleared, debug state capture is disabled by default.
+ *	This KLV is independent of GUC_KLV_VF_CFG_GUC_LOG_ENABLE and does not
+ *	enable or disable GuC log access.
+ */
+#define GUC_KLV_VF_CFG_GUC_LOG_ENABLE_KEY		0x0600u
+#define GUC_KLV_VF_CFG_GUC_LOG_ENABLE_LEN		1u
+
+#define GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE_KEY	0x0601u
+#define GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE_LEN	1u
 
 /**
  * DOC: GuC Self Config KLVs
@@ -106,6 +151,14 @@
  * _GUC_KLV_SELF_CFG_G2H_CTB_SIZE : 0x0907
  *      Refers to size of G2H `CT Buffer`_ in bytes.
  *      Should be a multiple of 4K.
+ *
+ * _`GUC_KLV_SELF_CFG_H2G_GUC_LOG_BUFF_ADDR` : 0x090B
+ *	Refers to the 64-bit Global Gfx address of the VF's GuC log buffer. Must
+ *	be 64-byte aligned and registered by VF.
+ *
+ * _`GUC_KLV_SELF_CFG_H2G_DEBUG_STATE_CAPT_BUFF_ADDR` : 0x090C
+ *	Refers to the 64-bit Global Gfx address of the VF's debug state capture
+ *	buffer. Must be 64-byte aligned.
  */
 
 #define GUC_KLV_SELF_CFG_MEMIRQ_STATUS_ADDR_KEY		0x0900
@@ -131,6 +184,12 @@
 
 #define GUC_KLV_SELF_CFG_G2H_CTB_SIZE_KEY		0x0907
 #define GUC_KLV_SELF_CFG_G2H_CTB_SIZE_LEN		1u
+
+#define GUC_KLV_SELF_CFG_H2G_GUC_LOG_BUFF_ADDR_KEY     0x090B
+#define GUC_KLV_SELF_CFG_H2G_GUC_LOG_BUFF_ADDR_LEN     2u
+
+#define GUC_KLV_SELF_CFG_H2G_DEBUG_STATE_CAPT_BUFF_ADDR_KEY    0x090C
+#define GUC_KLV_SELF_CFG_H2G_DEBUG_STATE_CAPT_BUFF_ADDR_LEN    2u
 
 /*
  * Per context scheduling policy update keys.
