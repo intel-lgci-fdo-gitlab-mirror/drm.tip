@@ -7,6 +7,7 @@
 #define _XE_GT_SRIOV_PF_HELPERS_H_
 
 #include "xe_gt_types.h"
+#include "xe_guc.h"
 #include "xe_sriov_pf_helpers.h"
 
 /**
@@ -30,6 +31,11 @@ static inline int xe_gt_sriov_pf_get_totalvfs(struct xe_gt *gt)
 static inline struct mutex *xe_gt_sriov_pf_master_mutex(struct xe_gt *gt)
 {
 	return xe_sriov_pf_master_mutex(gt_to_xe(gt));
+}
+
+static inline bool xe_gt_sriov_pf_debug_log_supported(struct xe_gt *gt)
+{
+	return GUC_FIRMWARE_VER_AT_LEAST(&gt->uc.guc, 70, 85, 0);
 }
 
 #endif
