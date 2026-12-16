@@ -15,6 +15,7 @@
 #include "xe_gt_sriov_vf.h"
 #include "xe_guc.h"
 #include "xe_guc_ct.h"
+#include "xe_guc_log.h"
 #include "xe_guc_pc.h"
 #include "xe_guc_rc.h"
 #include "xe_guc_engine_activity.h"
@@ -295,6 +296,10 @@ static int vf_uc_load_hw(struct xe_uc *uc)
 		return err;
 
 	err = xe_gt_record_default_lrcs(uc_to_gt(uc));
+	if (err)
+		return err;
+
+	err = xe_guc_log_init_vf(&uc->guc.log);
 	if (err)
 		return err;
 

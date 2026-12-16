@@ -84,6 +84,14 @@ struct xe_gt_sriov_vf_migration {
 };
 
 /**
+ * struct xe_gt_sriov_vf_debug_log - VF debug log configuration.
+ */
+struct xe_gt_sriov_vf_debug_log {
+	/** @guc_log_enabled: whether GuC log is enabled or not. */
+	bool guc_log_enabled;
+};
+
+/**
  * struct xe_gt_sriov_vf - GT level VF virtualization data.
  */
 struct xe_gt_sriov_vf {
@@ -97,6 +105,8 @@ struct xe_gt_sriov_vf {
 	struct xe_gt_sriov_vf_runtime runtime;
 	/** @migration: migration data for the VF. */
 	struct xe_gt_sriov_vf_migration migration;
+	/** @debug_log: debug log configuration for the VF. */
+	struct xe_gt_sriov_vf_debug_log debug_log;
 };
 
 #endif

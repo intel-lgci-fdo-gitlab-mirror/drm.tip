@@ -45,5 +45,7 @@ int xe_gt_sriov_vf_wait_valid_ggtt(struct xe_gt *gt);
 int xe_vf_migration_fixups_complete_count(struct xe_gt *gt);
 
 bool xe_gt_sriov_vf_debug_log_supported(struct xe_gt *gt);
+int xe_gt_sriov_vf_guc_log_buff_size(struct xe_gt *gt, u32 *size);
+int xe_gt_sriov_vf_register_guc_log_buff(struct xe_gt *gt, u64 addr);
 
 #endif

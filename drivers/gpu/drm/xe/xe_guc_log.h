@@ -81,4 +81,6 @@ bool xe_guc_check_log_buf_overflow(struct xe_guc_log *log,
 				   enum guc_log_type type,
 				   unsigned int full_cnt);
 
+bool xe_guc_log_vf_supported(struct xe_guc_log *log);
+int xe_guc_log_init_vf(struct xe_guc_log *log);
 #endif

@@ -19,6 +19,7 @@
 #include "xe_devcoredump.h"
 #include "xe_force_wake.h"
 #include "xe_gt_printk.h"
+#include "xe_gt_sriov_printk.h"
 #include "xe_gt_types.h"
 #include "xe_guc.h"
 #include "xe_map.h"
@@ -812,14 +813,61 @@ void xe_guc_log_print_lfd(struct xe_guc_log *log, struct drm_printer *p)
 	xe_guc_log_snapshot_free(snapshot);
 }
 
+/**
+ * xe_guc_log_vf_supported() - Check if VF GuC log is supported
+ * @log: &log
+ *
+ * Returns: true if VF GuC log is enabled, false otherwise.
+ */
+bool xe_guc_log_vf_supported(struct xe_guc_log *log)
+{
+	struct xe_gt *gt = log_to_gt(log);
+
+	if (!IS_SRIOV_VF(gt_to_xe(gt)))
+		return false;
+
+	return gt->sriov.vf.debug_log.guc_log_enabled;
+}
+
+static size_t guc_log_size(struct xe_gt *gt)
+{
+	u32 size = GUC_LOG_SIZE;
+	int err;
+
+	if (!IS_SRIOV_VF(gt_to_xe(gt)))
+		return size;
+
+	gt->sriov.vf.debug_log.guc_log_enabled = false;
+	err = xe_gt_sriov_vf_guc_log_buff_size(gt, &size);
+	if (err) {
+		xe_gt_err(gt, "Failed to query Guc log size!\n");
+		size = 0;
+		goto out;
+	}
+
+	if (!size) {
+		xe_gt_warn(gt, "VF GuC log not enabled by PF\n");
+		goto out;
+	}
+
+	gt->sriov.vf.debug_log.guc_log_enabled = true;
+	xe_gt_sriov_info(gt, "VF Guc log size is %u\n", size);
+out:
+	return size;
+}
+
 int xe_guc_log_init(struct xe_guc_log *log)
 {
 	struct xe_device *xe = log_to_xe(log);
 	struct xe_gt *gt = log_to_gt(log);
 	struct xe_tile *tile = gt_to_tile(gt);
+	size_t size = guc_log_size(gt);
 	struct xe_bo *bo;
 
-	bo = xe_managed_bo_create_pin_map(xe, tile, GUC_LOG_SIZE,
+	if (!size)
+		return 0;
+
+	bo = xe_managed_bo_create_pin_map(xe, tile, size,
 					  XE_BO_FLAG_SYSTEM |
 					  XE_BO_FLAG_GGTT |
 					  XE_BO_FLAG_GGTT_INVALIDATE |
@@ -870,4 +918,23 @@ bool xe_guc_check_log_buf_overflow(struct xe_guc_log *log, enum guc_log_type typ
 	}
 
 	return overflow;
+}
+
+/**
+ * xe_guc_log_init_vf() - Initialize the GuC log for a VF.
+ * @log: The log object.
+ *
+ * Return: 0 on success, or a negative error code on failure.
+ */
+int xe_guc_log_init_vf(struct xe_guc_log *log)
+{
+	struct xe_gt *gt = log_to_gt(log);
+	struct xe_bo *bo = log->bo;
+
+	xe_gt_assert(gt, IS_SRIOV_VF(gt_to_xe(gt)));
+
+	if (!xe_guc_log_vf_supported(log))
+		return 0;
+
+	return xe_gt_sriov_vf_register_guc_log_buff(gt, xe_bo_ggtt_addr(bo));
 }
