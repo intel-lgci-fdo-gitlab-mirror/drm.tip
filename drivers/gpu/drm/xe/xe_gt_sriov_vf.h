@@ -48,4 +48,7 @@ bool xe_gt_sriov_vf_debug_log_supported(struct xe_gt *gt);
 int xe_gt_sriov_vf_guc_log_buff_size(struct xe_gt *gt, u32 *size);
 int xe_gt_sriov_vf_register_guc_log_buff(struct xe_gt *gt, u64 addr);
 
+int xe_gt_sriov_vf_guc_debug_state_capture_buff_size(struct xe_gt *gt,
+						     u32 *size);
+int xe_gt_sriov_vf_register_debug_state_capt_buff(struct xe_gt *gt, u64 addr);
 #endif

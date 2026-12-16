@@ -15,11 +15,13 @@
 #include "regs/xe_gt_regs.h"
 
 #include "xe_bo_types.h"
+#include "xe_bo.h"
 #include "xe_device.h"
 #include "xe_exec_queue_types.h"
 #include "xe_gt.h"
 #include "xe_gt_mcr.h"
 #include "xe_gt_printk.h"
+#include "xe_gt_sriov_printk.h"
 #include "xe_guc.h"
 #include "xe_guc_capture.h"
 #include "xe_guc_capture_types.h"
@@ -2173,4 +2175,68 @@ int xe_guc_capture_init(struct xe_guc *guc)
 	INIT_LIST_HEAD(&guc->capture->cachelist);
 
 	return 0;
+}
+
+/**
+ * xe_guc_capture_vf_init - VF-specific initialization for GuC register
+ * capture
+ * @guc: The GuC object
+ *
+ * Query the error state capture buffer size for VF and allocate if
+ * supported.
+ *
+ * Returns: 0 if success and negative number if failed.
+ */
+int xe_guc_capture_vf_init(struct xe_guc *guc)
+{
+	struct xe_device *xe = guc_to_xe(guc);
+	struct xe_gt *gt = guc_to_gt(guc);
+	struct xe_tile *tile = gt_to_tile(gt);
+	struct xe_bo *bo;
+	u32 size;
+	int err;
+
+	if (!xe_gt_sriov_vf_debug_log_supported(gt))
+		goto out_unsupported;
+
+	err = xe_gt_sriov_vf_guc_debug_state_capture_buff_size(gt, &size);
+	if (err)
+		goto out_err;
+
+	if (!size)
+		goto out_unsupported;
+
+	err = xe_guc_capture_init(guc);
+	if (err)
+		goto out_err;
+
+	xe_gt_sriov_info(gt, "Allocating GuC debug capture buffer of size %u\n", size);
+	bo = xe_managed_bo_create_pin_map(xe, tile, size,
+					  XE_BO_FLAG_SYSTEM |
+					  XE_BO_FLAG_GGTT |
+					  XE_BO_FLAG_GGTT_INVALIDATE |
+					  XE_BO_FLAG_PINNED_NORESTORE |
+					  xe_guc_bo_wa_flags(gt));
+	if (IS_ERR(bo)) {
+		err = PTR_ERR(bo);
+		goto out_err;
+	}
+
+	err = xe_gt_sriov_vf_register_debug_state_capt_buff(gt, xe_bo_ggtt_addr(bo));
+	if (err)
+		goto out_err;
+
+	gt->sriov.vf.debug_log.capture.bo = bo;
+	gt->sriov.vf.debug_log.capture.enabled = true;
+
+	guc_capture_create_prealloc_nodes(guc);
+	return 0;
+
+out_unsupported:
+	xe_gt_notice(gt, "Error state captured not enabled by admin\n");
+	return 0;
+
+out_err:
+	xe_gt_err(gt, "Failed to initialize guc capture for VF\n");
+	return err;
 }

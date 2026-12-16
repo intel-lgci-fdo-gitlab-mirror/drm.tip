@@ -14,6 +14,7 @@
 #include "xe_gt_printk.h"
 #include "xe_gt_sriov_vf.h"
 #include "xe_guc.h"
+#include "xe_guc_capture.h"
 #include "xe_guc_ct.h"
 #include "xe_guc_log.h"
 #include "xe_guc_pc.h"
@@ -303,7 +304,9 @@ static int vf_uc_load_hw(struct xe_uc *uc)
 	if (err)
 		return err;
 
-	return 0;
+	err = xe_guc_capture_vf_init(&uc->guc);
+
+	return err;
 }
 
 /*

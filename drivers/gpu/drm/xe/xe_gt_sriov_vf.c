@@ -1747,3 +1747,40 @@ int xe_gt_sriov_vf_register_guc_log_buff(struct xe_gt *gt, u64 addr)
 				 GUC_KLV_SELF_CFG_H2G_GUC_LOG_BUFF_ADDR_KEY,
 				 addr);
 }
+
+/**
+ * xe_gt_sriov_vf_guc_debug_state_capture_buff_size() - Get the size of the
+ * GuC debug state capture buffer.
+ * @gt: the &xe_gt
+ * @size: the &size of the GuC debug state capture buffer
+ *
+ * With size is zero means either it is not supported or not enabled by PF.
+ *
+ * Return: 0 on success, or a negative error code on failure.
+ */
+int xe_gt_sriov_vf_guc_debug_state_capture_buff_size(struct xe_gt *gt, u32 *size)
+{
+	int key = GUC_KLV_GLOBAL_CFG_GUC_DEBUG_CAPTURE_BUFF_SIZE_KEY;
+
+	if (!xe_gt_sriov_vf_debug_log_supported(gt)) {
+		*size = 0;
+		return 0;
+	}
+
+	return guc_action_query_single_klv32(&gt->uc.guc, key, size);
+}
+
+/**
+ * xe_gt_sriov_vf_register_debug_state_capt_buff() - Register the GuC debug
+ * state capture buffer for VF
+ * @gt: the &xe_gt
+ * @addr: the address of the GuC debug state capture buffer
+ *
+ * Return: 0 on success, or a negative error code on failure.
+ */
+int xe_gt_sriov_vf_register_debug_state_capt_buff(struct xe_gt *gt, u64 addr)
+{
+	return xe_guc_self_cfg64(&gt->uc.guc,
+				 GUC_KLV_SELF_CFG_H2G_DEBUG_STATE_CAPT_BUFF_ADDR_KEY,
+				 addr);
+}

@@ -89,6 +89,13 @@ struct xe_gt_sriov_vf_migration {
 struct xe_gt_sriov_vf_debug_log {
 	/** @guc_log_enabled: whether GuC log is enabled or not. */
 	bool guc_log_enabled;
+	/** @capture: GuC capture configuration. */
+	struct {
+		/** @capture.enabled: whether GuC capture is enabled or not. */
+		bool enabled;
+		/** @capture.bo: buffer object for GuC capture. */
+		struct xe_bo *bo;
+	} capture;
 };
 
 /**
