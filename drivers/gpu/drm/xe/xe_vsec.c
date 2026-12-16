@@ -327,7 +327,9 @@ static void cri_late_bind_probe_work(struct work_struct *work)
 
 	/* wait up to 20 seconds */
 	if (xe->pmt.retry_count == VSEC_LATE_BIND_RETRY) {
-		drm_warn(&xe->drm, "PMT probe: Late Binding failed to complete\n");
+		drm_err(&xe->drm, "ocode firmware not ready after %d ms, PMT telemetry is not available\n",
+			VSEC_LATE_BIND_RETRY * VSEC_LATE_BIND_DELAY_MSEC);
+		WRITE_ONCE(xe->pmt.ocode_failed, true);
 		xe_pm_runtime_put(xe);
 		return;
 	}
@@ -343,6 +345,13 @@ static bool wait_for_fw(struct xe_device *xe)
 
 	if (xe->info.platform != XE_CRESCENTISLAND || xe->pmt.survivability_mode)
 		return true;
+
+	if (READ_ONCE(xe->pmt.ocode_failed)) {
+		if (!xe_sysctrl_is_oobmsm_fw_ready(xe))
+			return false;
+		WRITE_ONCE(xe->pmt.ocode_failed, false);
+		return true;
+	}
 
 	while (retries--) {
 		if (xe_sysctrl_is_oobmsm_fw_ready(xe))

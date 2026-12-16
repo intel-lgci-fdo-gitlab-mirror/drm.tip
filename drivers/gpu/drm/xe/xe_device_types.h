@@ -505,6 +505,8 @@ struct xe_device {
 		struct mutex lock;
 		/** @pmt.base_offset: device specific base offset */
 		u64 base_offset;
+		/** @pmt.ocode_failed: late-bind probe gave up waiting for the ocode firmware */
+		bool ocode_failed;
 		/** @pmt.work: support late-bind probe */
 		struct delayed_work work;
 		/** @pmt.retry_count: late-bind probe retry */
