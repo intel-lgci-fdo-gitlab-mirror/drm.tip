@@ -375,7 +375,28 @@ static u32 encode_config(struct xe_gt *gt, u32 *cfg, const struct xe_gt_sriov_co
 		cfg[n++] = 1;
 	}
 
+	cfg[n++] = PREP_GUC_KLV_TAG(VF_CFG_DEBUG_STATE_CAPTURE_ENABLE);
+	cfg[n++] = config->debug_error_capture;
+
 	return n;
+}
+
+static u32 pf_push_vf_debug_error_capture(struct xe_gt *gt, u32 *cfg, u32 num_dwords)
+{
+	struct xe_device *xe = gt_to_xe(gt);
+	int n;
+
+	xe_gt_assert(gt, IS_SRIOV_PF(xe));
+
+	if (!xe_gt_sriov_pf_debug_log_supported(gt))
+		return num_dwords;
+
+	for (n = 1; n <= xe_sriov_pf_get_totalvfs(xe); n++) {
+		cfg[num_dwords++] = PREP_GUC_KLV_TAG(VF_CFG_DEBUG_STATE_CAPTURE_ENABLE);
+		cfg[num_dwords++] = true;
+	}
+
+	return num_dwords;
 }
 
 static int pf_push_full_vf_config(struct xe_gt *gt, unsigned int vfid)
@@ -416,6 +437,9 @@ static int pf_push_full_vf_config(struct xe_gt *gt, unsigned int vfid)
 
 		/* fake PF GGTT config covers full GGTT range except reserved WOPCM */
 		num_dwords += encode_ggtt(cfg + num_dwords, ggtt_start, ggtt_size, true);
+
+		/* Enable debug error state capture for all VFs */
+		pf_push_vf_debug_error_capture(gt, cfg, num_dwords);
 	}
 
 	num_klvs = xe_guc_klv_count(cfg, num_dwords);
@@ -3289,7 +3313,8 @@ static int pf_validate_vf_config(struct xe_gt *gt, unsigned int vfid)
 
 	/* also check optional EQ/PT/PRIO */
 	valid_any = valid_any || pf_non_default_sched(gt, vfid) ||
-		xe_gt_sriov_pf_config_get_debug_log_locked(gt, vfid);
+		xe_gt_sriov_pf_config_get_debug_log_locked(gt, vfid) ||
+		xe_gt_sriov_pf_config_get_error_capture_locked(gt, vfid);
 
 	return valid_all ? 0 : valid_any ? -ENOKEY : -ENODATA;
 }
@@ -3395,6 +3420,13 @@ static int pf_restore_vf_config_klv(struct xe_gt *gt, unsigned int vfid,
 		if (!xe_gt_sriov_pf_debug_log_supported(gt))
 			return -EKEYREJECTED;
 		return xe_gt_sriov_pf_config_set_debug_log_locked(gt, vfid, value[0]);
+
+	case GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE_KEY:
+		if (len != GUC_KLV_VF_CFG_DEBUG_STATE_CAPTURE_ENABLE_LEN || value[0] > 1)
+			return -EBADMSG;
+		if (!xe_gt_sriov_pf_debug_log_supported(gt))
+			return -EKEYREJECTED;
+		return xe_gt_sriov_pf_config_set_error_capture_locked(gt, vfid, value[0]);
 
 	/* auto-generate case statements */
 #define define_threshold_key_to_provision_case(TAG, NAME, VER...)			\
