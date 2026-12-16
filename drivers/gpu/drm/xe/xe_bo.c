@@ -3524,6 +3524,32 @@ void xe_bo_unpin(struct xe_bo *bo)
 	xe_bo_unpin_account(bo);
 }
 
+static void xe_bo_sticky_tt_placement(struct xe_bo *bo,
+				      struct ttm_place *places,
+				      struct ttm_placement *placement)
+{
+	unsigned int i, c = 0;
+
+	places[c++] = (struct ttm_place){
+		.mem_type = XE_PL_TT,
+	};
+
+	for (i = 0; i < bo->placement.num_placement; i++) {
+		if (bo->placements[i].mem_type == XE_PL_TT)
+			continue;
+
+		xe_assert(xe_bo_device(bo), c < XE_BO_MAX_PLACEMENTS);
+		places[c] = bo->placements[i];
+		places[c].flags |= TTM_PL_FLAG_FALLBACK;
+		c++;
+	}
+
+	*placement = (struct ttm_placement){
+		.num_placement = c,
+		.placement = places,
+	};
+}
+
 /**
  * xe_bo_validate() - Make sure the bo is in an allowed placement
  * @bo: The bo,
@@ -3549,10 +3575,18 @@ int xe_bo_validate(struct xe_bo *bo, struct xe_vm *vm, bool allow_res_evict,
 		.no_wait_gpu = false,
 		.gfp_retry_mayfail = true,
 	};
+	struct ttm_place sticky_places[XE_BO_MAX_PLACEMENTS];
+	struct ttm_placement sticky_placement;
+	struct ttm_placement *placement = &bo->placement;
 	int ret;
 
 	if (xe_bo_is_pinned(bo))
 		return 0;
+
+	if (bo->sticky_tt) {
+		xe_bo_sticky_tt_placement(bo, sticky_places, &sticky_placement);
+		placement = &sticky_placement;
+	}
 
 	if (vm) {
 		lockdep_assert_held(&vm->lock);
@@ -3565,7 +3599,9 @@ int xe_bo_validate(struct xe_bo *bo, struct xe_vm *vm, bool allow_res_evict,
 	xe_vm_set_validating(vm, allow_res_evict);
 	trace_xe_bo_validate(bo);
 	xe_validation_assert_exec(xe_bo_device(bo), exec, &bo->ttm.base);
-	ret = ttm_bo_validate(&bo->ttm, &bo->placement, &ctx);
+	ret = ttm_bo_validate(&bo->ttm, placement, &ctx);
+	if (!ret && bo->sticky_tt && !xe_bo_is_mem_type(bo, XE_PL_TT))
+		xe_bo_reset_sticky_placement(bo);
 	xe_vm_clear_validating(vm, allow_res_evict);
 
 	return ret;
@@ -4116,6 +4152,7 @@ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *tctx
 	};
 	struct ttm_placement placement;
 	struct ttm_place requested;
+	int ret;
 
 	xe_bo_assert_held(bo);
 	tctx = tctx ? tctx : &ctx;
@@ -4150,7 +4187,51 @@ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *tctx
 
 	if (!tctx->no_wait_gpu)
 		xe_validation_assert_exec(xe_bo_device(bo), exec, &bo->ttm.base);
-	return ttm_bo_validate(&bo->ttm, &placement, tctx);
+	ret = ttm_bo_validate(&bo->ttm, &placement, tctx);
+	if (!ret && mem_type != XE_PL_TT)
+		xe_bo_reset_sticky_placement(bo);
+	return ret;
+}
+
+/**
+ * xe_bo_migrate_tt_sticky - Migrate an object to TT and record its placement as sticky
+ * @bo: The buffer object to migrate.
+ * @tctx: The ttm_operation_ctx to use for migration, or NULL for default.
+ * @exec: The drm_exec transaction to use for exhaustive eviction.
+ *
+ * Like xe_bo_migrate() to XE_PL_TT, but on success records the resulting placement
+ * so that subsequent validations try to keep the object in TT instead of falling
+ * back to the default placement. The stickiness is removed if validation falls
+ * back to the default placement (e.g. under memory pressure), on any migration
+ * to a non-TT placement, or via an explicit call to
+ * xe_bo_reset_sticky_placement().
+ *
+ * Return: 0 on success. Negative error code on failure.
+ */
+int xe_bo_migrate_tt_sticky(struct xe_bo *bo,
+			    struct ttm_operation_ctx *tctx,
+			    struct drm_exec *exec)
+{
+	int ret;
+
+	ret = xe_bo_migrate(bo, XE_PL_TT, tctx, exec);
+	if (!ret && (bo->flags & XE_BO_FLAG_VRAM_MASK))
+		bo->sticky_tt = true;
+	return ret;
+}
+
+/**
+ * xe_bo_reset_sticky_placement - Reset sticky placement for an object
+ * @bo: The buffer object whose sticky placement should be cleared.
+ *
+ * Clear any sticky placement recorded by xe_bo_migrate_tt_sticky(),
+ * returning subsequent validations to the default placement.
+ */
+void xe_bo_reset_sticky_placement(struct xe_bo *bo)
+{
+	xe_bo_assert_held(bo);
+
+	bo->sticky_tt = false;
 }
 
 /**

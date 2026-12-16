@@ -110,6 +110,13 @@ struct xe_bo {
 	/** @ccs_cleared: true means that CCS region of BO is already cleared */
 	bool ccs_cleared;
 
+	/**
+	 * @sticky_tt: Keep the BO in XE_PL_TT across validations until cleared
+	 * or forced to fall back under memory pressure. Protected by the BO's
+	 * dma-resv lock.
+	 */
+	bool sticky_tt;
+
 	/** @bb_ccs: BB instructions of CCS read/write. Valid only for VF */
 	struct xe_mem_pool_node *bb_ccs[XE_SRIOV_VF_CCS_CTX_COUNT];
 
