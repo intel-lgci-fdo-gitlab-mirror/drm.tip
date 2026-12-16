@@ -106,13 +106,11 @@ struct __guc_capture_parsed_output {
 	{ FORCEWAKE_GT,			REG_32BIT,	0,	0,	0,	"FORCEWAKE_GT"}
 
 #define COMMON_BASE_ENGINE_INSTANCE \
-	{ RING_HWSTAM(0),		REG_32BIT,	0,	0,	0,	"HWSTAM"}, \
 	{ RING_HWS_PGA(0),		REG_32BIT,	0,	0,	0,	"RING_HWS_PGA"}, \
 	{ RING_HEAD(0),			REG_32BIT,	0,	0,	0,	"RING_HEAD"}, \
 	{ RING_TAIL(0),			REG_32BIT,	0,	0,	0,	"RING_TAIL"}, \
 	{ RING_CTL(0),			REG_32BIT,	0,	0,	0,	"RING_CTL"}, \
 	{ RING_MI_MODE(0),		REG_32BIT,	0,	0,	0,	"RING_MI_MODE"}, \
-	{ GFX_MODE(0),			REG_32BIT,	0,	0,	0,	"GFX_MODE"}, \
 	{ RING_ESR(0),			REG_32BIT,	0,	0,	0,	"RING_ESR"}, \
 	{ RING_EMR(0),			REG_32BIT,	0,	0,	0,	"RING_EMR"}, \
 	{ RING_EIR(0),			REG_32BIT,	0,	0,	0,	"RING_EIR"}, \
@@ -137,6 +135,10 @@ struct __guc_capture_parsed_output {
 	{ RING_EXECLIST_SQ_CONTENTS_HI(0), REG_64BIT_HI_DW, 0,	0,	0,	"RING_EXECLIST_SQ_CONTENTS"}, \
 	{ RING_BUFFER_HEAD_PREEMPT_REG(0),		REG_32BIT, 0,	0,	0,	"RING_BUFFER_HEAD_PREEMPT_REG"}, \
 	{ RING_BB_ADDR_DIFF(0),		REG_32BIT, 0,	0,	0,	"RING_BB_ADDR_DIFF"} \
+
+#define COMMON_BASE_ENGINE_INSTANCE_PF_ONLY \
+	{ RING_HWSTAM(0),               REG_32BIT,      0,      0,      0,      "HWSTAM"}, \
+	{ GFX_MODE(0),                  REG_32BIT,      0,      0,      0,      "GFX_MODE"}
 
 #define COMMON_XELP_RC_CLASS \
 	{ RCU_MODE,			REG_32BIT,	0,	0,	0,	"RCU_MODE"}
@@ -168,9 +170,11 @@ struct __guc_capture_parsed_output {
 	{ RING_CSPWRFSM(0),		REG_32BIT,	0,	0,	0,	"RING_CSPWRFSM"}, \
 	{ RING_CSBEFSM(0),		REG_32BIT,	0,	0,	0,	"RING_CSBEFSM"}, \
 	{ RING_CSFE_GLB_CHICKEN3(0),	REG_32BIT,	0,	0,	0,	"RING_CSFE_GLB_CHICKEN3"}, \
-	{ RING_PSMI_CTL(0),		REG_32BIT,	0,	0,	0,	"RING_PSMI_CTL"}, \
 	{ RING_INSTPS(0),		REG_32BIT,	0,	0,	0,	"RING_INSTPS"}, \
 	{ RING_BB_STATE(0),		REG_32BIT,	0,	0,	0,	"RING_BB_STATE"}
+
+#define XE3P_CS_DEBUG_INSTANCE_PF_ONLY \
+	{ RING_PSMI_CTL(0),		REG_32BIT,	0,	0,	0,	"RING_PSMI_CTL"}
 
 /*
  * CS_CHICKEN1 has GPGPU/3D preempt bits; keep with RCS/CCS only.
@@ -193,6 +197,7 @@ static const struct __guc_mmio_reg_descr xe_lp_global_regs[] = {
 /* Render / Compute Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe_rc_inst_regs[] = {
 	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY
 };
 
 /* Render / Compute Engine-Class */
@@ -209,6 +214,11 @@ static const struct __guc_mmio_reg_descr xe_hpg_rc_class_regs[] = {
 /* Media Decode/Encode Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe_vd_inst_regs[] = {
 	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY
+};
+
+static const struct __guc_mmio_reg_descr xe_vd_inst_regs_vf[] = {
+	COMMON_BASE_ENGINE_INSTANCE,
 };
 
 /* Video Enhancement Engine-Class */
@@ -219,23 +229,45 @@ static const struct __guc_mmio_reg_descr xe_vec_class_regs[] = {
 /* Video Enhancement Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe_vec_inst_regs[] = {
 	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY
 };
 
-#define XE_BLT_INST_REGS \
-	COMMON_BASE_ENGINE_INSTANCE
+static const struct __guc_mmio_reg_descr xe_vec_inst_regs_vf[] = {
+	COMMON_BASE_ENGINE_INSTANCE,
+};
 
 /* Blitter Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe_blt_inst_regs[] = {
-	XE_BLT_INST_REGS,
+	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY
+};
+
+static const struct __guc_mmio_reg_descr xe_blt_inst_regs_vf[] = {
+	COMMON_BASE_ENGINE_INSTANCE,
 };
 
 /* XE_LP - GSC Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe_lp_gsc_inst_regs[] = {
 	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY
+};
+
+static const struct __guc_mmio_reg_descr xe_lp_gsc_inst_regs_vf[] = {
+	COMMON_BASE_ENGINE_INSTANCE,
 };
 
 /* Render / Compute Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe3p_rc_inst_regs[] = {
+	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY,
+	XE3P_BASE_ENGINE_INSTANCE,
+	XE3P_CS_DEBUG_INSTANCE,
+	XE3P_CS_DEBUG_INSTANCE_PF_ONLY,
+	XE3P_RC_CS_PREEMPT_INSTANCE,
+	XE3P_RC_SLICE_INSTANCE,
+};
+
+static const struct __guc_mmio_reg_descr xe3p_rc_inst_regs_vf[] = {
 	COMMON_BASE_ENGINE_INSTANCE,
 	XE3P_BASE_ENGINE_INSTANCE,
 	XE3P_CS_DEBUG_INSTANCE,
@@ -245,7 +277,15 @@ static const struct __guc_mmio_reg_descr xe3p_rc_inst_regs[] = {
 
 /* Xe3p Blitter Per-Engine-Instance */
 static const struct __guc_mmio_reg_descr xe3p_blt_inst_regs[] = {
-	XE_BLT_INST_REGS,
+	COMMON_BASE_ENGINE_INSTANCE,
+	COMMON_BASE_ENGINE_INSTANCE_PF_ONLY,
+	XE3P_CS_DEBUG_INSTANCE,
+	XE3P_CS_DEBUG_INSTANCE_PF_ONLY,
+	XE3P_BCS_ONLY_INSTANCE,
+};
+
+static const struct __guc_mmio_reg_descr xe3p_blt_inst_regs_vf[] = {
+	COMMON_BASE_ENGINE_INSTANCE,
 	XE3P_CS_DEBUG_INSTANCE,
 	XE3P_BCS_ONLY_INSTANCE,
 };
@@ -307,16 +347,28 @@ static const struct __guc_mmio_reg_descr_group xe3p_lists[] = {
 	MAKE_REGLIST(xe_lp_global_regs, PF, GLOBAL, 0),
 	MAKE_REGLIST(xe_hpg_rc_class_regs, PF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_RENDER_COMPUTE),
 	MAKE_REGLIST(xe3p_rc_inst_regs, PF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_RENDER_COMPUTE),
+	MAKE_REGLIST(xe3p_rc_inst_regs_vf, VF, ENGINE_INSTANCE,
+		     GUC_CAPTURE_LIST_CLASS_RENDER_COMPUTE),
 	MAKE_REGLIST(empty_regs_list, PF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_VIDEO),
+	MAKE_REGLIST(empty_regs_list, VF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_VIDEO),
 	MAKE_REGLIST(xe_vd_inst_regs, PF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_VIDEO),
+	MAKE_REGLIST(xe_vd_inst_regs_vf, VF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_VIDEO),
 	MAKE_REGLIST(xe_vec_class_regs, PF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_VIDEOENHANCE),
+	MAKE_REGLIST(xe_vec_class_regs, VF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_VIDEOENHANCE),
 	MAKE_REGLIST(xe_vec_inst_regs, PF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_VIDEOENHANCE),
+	MAKE_REGLIST(xe_vec_inst_regs_vf, VF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_VIDEOENHANCE),
 	MAKE_REGLIST(empty_regs_list, PF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_BLITTER),
+	MAKE_REGLIST(empty_regs_list, VF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_BLITTER),
 	MAKE_REGLIST(xe3p_blt_inst_regs, PF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_BLITTER),
+	MAKE_REGLIST(xe3p_blt_inst_regs_vf, VF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_BLITTER),
 	MAKE_REGLIST(empty_regs_list, PF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_GSC_OTHER),
+	MAKE_REGLIST(empty_regs_list, VF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_GSC_OTHER),
 	MAKE_REGLIST(xe_lp_gsc_inst_regs, PF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_GSC_OTHER),
+	MAKE_REGLIST(xe_lp_gsc_inst_regs_vf, VF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_GSC_OTHER),
 	MAKE_REGLIST(empty_regs_list, PF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_PAGING),
+	MAKE_REGLIST(empty_regs_list, VF, ENGINE_CLASS, GUC_CAPTURE_LIST_CLASS_PAGING),
 	MAKE_REGLIST(xe_blt_inst_regs, PF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_PAGING),
+	MAKE_REGLIST(xe_blt_inst_regs_vf, VF, ENGINE_INSTANCE, GUC_CAPTURE_LIST_CLASS_PAGING),
 	{}
 };
 static const char * const capture_list_type_names[] = {
