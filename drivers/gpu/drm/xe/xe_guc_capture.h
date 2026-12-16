@@ -60,5 +60,6 @@ void xe_guc_capture_steered_list_init(struct xe_guc *guc);
 void xe_guc_capture_put_matched_nodes(struct xe_guc *guc);
 int xe_guc_capture_init(struct xe_guc *guc);
 int xe_guc_capture_vf_init(struct xe_guc *guc);
+int xe_guc_capture_vf_handler(struct xe_guc *guc, u32 *msg, u32 len);
 
 #endif

@@ -1153,6 +1153,9 @@ guc_capture_log_remove_bytes(struct xe_guc *guc, struct __guc_capture_bufstate *
 {
 #define GUC_CAPTURE_LOG_BUF_COPY_RETRY_MAX	3
 
+	struct iosys_map *src = IS_SRIOV_VF(guc_to_xe(guc)) ?
+		&guc_to_gt(guc)->sriov.vf.debug_log.capture.bo->vmap :
+		&guc->log.bo->vmap;
 	int fill_size = 0, tries = GUC_CAPTURE_LOG_BUF_COPY_RETRY_MAX;
 	int copy_size, avail;
 
@@ -1177,7 +1180,7 @@ guc_capture_log_remove_bytes(struct xe_guc *guc, struct __guc_capture_bufstate *
 
 		/* Only copy to u32 aligned data */
 		copy_size = avail < bytes_needed ? avail - misaligned : bytes_needed;
-		xe_map_memcpy_from(guc_to_xe(guc), out + fill_size, &guc->log.bo->vmap,
+		xe_map_memcpy_from(guc_to_xe(guc), out + fill_size, src,
 				   buf->data_offset + buf->rd, copy_size);
 		buf->rd += copy_size;
 		fill_size += copy_size;
@@ -1502,6 +1505,48 @@ static int __guc_capture_flushlog_complete(struct xe_guc *guc)
 	return xe_guc_ct_send_g2h_handler(&guc->ct, action, ARRAY_SIZE(action));
 }
 
+static void guc_capture_process_output_vf(struct xe_guc *guc)
+{
+	struct guc_debug_snapshot_buffer_state_vf log_buf_state_local;
+	struct xe_uc *uc = container_of(guc, typeof(*uc), guc);
+	u32 src_data_offset = XE_GUC_LOG_EVENT_DATA_OFFSET;
+	struct __guc_capture_bufstate buf;
+	struct xe_gt *gt = guc_to_gt(guc);
+	int ret;
+
+	xe_gt_assert(gt, xe_gt_sriov_vf_debug_log_supported(gt));
+	xe_gt_assert(gt, gt->sriov.vf.debug_log.capture.bo);
+	xe_gt_assert(gt, gt->sriov.vf.debug_log.capture.enabled);
+
+	/*
+	 * Make a copy of the state structure, inside GuC log buffer
+	 * (which is uncached mapped), on the stack to avoid reading
+	 * from it multiple times.
+	 */
+	xe_map_memcpy_from(guc_to_xe(guc), &log_buf_state_local,
+			   &gt->sriov.vf.debug_log.capture.bo->vmap,
+			   0,
+			   sizeof(struct guc_debug_snapshot_buffer_state_vf));
+
+	buf.size = log_buf_state_local.size;
+	buf.rd = log_buf_state_local.start_ptr;
+	buf.wr = log_buf_state_local.end_ptr;
+	buf.data_offset = src_data_offset;
+
+	if (!xe_guc_read_stopped(guc)) {
+		do {
+			ret = guc_capture_extract_reglists(guc, &buf);
+			if (ret && ret != -ENODATA)
+				xe_gt_dbg(guc_to_gt(guc), "Capture extraction failed:%d\n", ret);
+		} while (ret >= 0);
+	}
+
+	/* Make start_ptr same as end_ptr */
+	xe_map_wr(guc_to_xe(guc), &gt->sriov.vf.debug_log.capture.bo->vmap,
+		  offsetof(struct guc_debug_snapshot_buffer_state_vf,
+			   start_ptr), u32, log_buf_state_local.end_ptr);
+}
+
 static void __guc_capture_process_output(struct xe_guc *guc)
 {
 	unsigned int buffer_size, read_offset, write_offset, full_count;
@@ -1512,6 +1557,11 @@ static void __guc_capture_process_output(struct xe_guc *guc)
 	int ret, tmp;
 	u32 log_buf_state_offset;
 	u32 src_data_offset;
+
+	if (IS_SRIOV_VF(guc_to_xe(guc))) {
+		guc_capture_process_output_vf(guc);
+		return;
+	}
 
 	log_buf_state_offset = sizeof(struct guc_log_buffer_state) * GUC_LOG_TYPE_STATE_CAPTURE;
 	src_data_offset = XE_GUC_LOG_STATE_CAPTURE_OFFSET;

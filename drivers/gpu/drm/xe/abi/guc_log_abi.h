@@ -9,7 +9,7 @@
 #include <linux/types.h>
 
 /**
- * DOC: GuC Log buffer Layout
+ * DOC: GuC Log buffer Layout for native / PF
  *
  * The in-memory log buffer layout is as follows::
  *
@@ -40,6 +40,44 @@
  *  |                               |		|
  *  |                               |		v
  *  +===============================+ Total: GUC_LOG_SIZE
+ */
+
+/**
+ * DOC: GuC Log buffer and capture dump state Layout for VF
+ *
+ * The in-memory log buffer layout is as follows::
+ *
+ *  +===============================+         0000h
+ *  |       Debug state header      |           ^
+ *  +-------------------------------+ 32B       |
+ *  |                               |           |
+ *  |           Reserved            |           4KB
+ *  |                               |           |
+ *  |                               |           v
+ *  +===============================+ <--- EVENT_DATA_OFFSET
+ *  |                               |           ^
+ *  |                               |           |
+ *  |                               |           |
+ *  |     Event logs(raw data)      | EVENT_DATA_BUFFER_SIZE
+ *  |                               |           |
+ *  |                               |           |
+ *  |                               |           v
+ *  +===============================+ Total: GUC_LOG_SIZE
+ *
+ *  +===============================+         0000h
+ *  |    Crash dump state header    |           ^
+ *  +-------------------------------+ 32B       |
+ *  |                               |           |
+ *  |            Reserved           |           4KB
+ *  |                               |           |
+ *  |                               |           v
+ *  +===============================+ <--- STATE_CAPTURE_OFFSET
+ *  |                               |           ^
+ *  |                               |           |
+ *  | Error state capture(raw data) | STATE_CAPTURE_BUFFER_SIZE
+ *  |                               |           |
+ *  |                               |           v
+ *  +===============================+ Total: STATE_CAPTURE_SIZE
  */
 
 /* GuC logging buffer types */
@@ -104,6 +142,63 @@ struct guc_log_buffer_state {
 #define	GUC_LOG_BUFFER_STATE_BUFFER_FULL_CNT	GENMASK(4, 1)
 	/** @version: The Guc-Log-Entry format version */
 	u32 version;
+} __packed;
+
+/**
+ * struct guc_debug_snapshot_buffer_state_vf - guc debug capture snapshot
+ *
+ * Below state structure is used for coordination of retrieval of debug state
+ * capture of debug state from GuC firmware. This is a circular buffer where
+ * start_ptr points to the oldest valid byte and end_ptr points to one past
+ * the newest valid byte. In case if the buffer has wrapped around, wrap_offset
+ * indicates the byte offset one past the last valid byte before the wraparound.
+ * The flags field indicates whether the buffer is full or if an overflow has
+ * occurred. The log_entry_version field indicates the version of the log entry
+ * format.
+ */
+struct guc_debug_snapshot_buffer_state_vf {
+	/** @marker: buffer state start marker */
+	u32 marker[2];
+	/** @version: The version of the this structure */
+	struct {
+		/** @version.minor: Minor version number  */
+		u32 minor:8;
+		/** @version.major: Major version number */
+		u32 major:8;
+		/** @version.reserved: Reserved for future use */
+		u32 reserved:16;
+	} __packed version;
+	/**
+	 * @start_ptr: Byte offset of the first (oldest) valid byte of data
+	 * in the data region.
+	 */
+	u32 start_ptr;
+	/**
+	 * @end_ptr: Byte offset one past the last (newest) valid byte of data
+	 * in the data region.
+	 */
+	u32 end_ptr;
+	/** @size: Log buffer size in bytes */
+	u32 size;
+	/**
+	 * @wrap_offset: wraparound offset.
+	 * Byte offset one past the last valid byte of data before a wraparound.
+	 * If start_ptr >= end_ptr, the valid data is [start_ptr, wrap_offset)
+	 * followed by [0, end_ptr).
+	 */
+	u32 wrap_offset;
+	/**
+	 * @flags: Buffer full or overflow.
+	 * full: When set, start_ptr == end_ptr means the region is full.
+	 * When clear, start_ptr == end_ptr means the region is empty.
+	 * overflow: When set, unread data was overwritten before the snapshot
+	 * was taken, so data has been lost.
+	 */
+	u32 flags;
+#define        GUC_LOG_BUFFER_STATE_FULL       BIT(0)
+#define        GUC_LOG_BUFFER_STATE_OVERFLOW   BIT(1)
+	/** @log_entry_version: The Guc-Log-Entry format version */
+	u32 log_entry_version;
 } __packed;
 
 #endif
