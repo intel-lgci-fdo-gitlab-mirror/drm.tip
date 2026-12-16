@@ -370,6 +370,11 @@ static u32 encode_config(struct xe_gt *gt, u32 *cfg, const struct xe_gt_sriov_co
 	MAKE_XE_GUC_KLV_THRESHOLDS_SET(encode_threshold_config);
 #undef encode_threshold_config
 
+	if (config->debug_log) {
+		cfg[n++] = PREP_GUC_KLV_TAG(VF_CFG_GUC_LOG_ENABLE);
+		cfg[n++] = 1;
+	}
+
 	return n;
 }
 
@@ -3235,7 +3240,8 @@ static int pf_validate_vf_config(struct xe_gt *gt, unsigned int vfid)
 	}
 
 	/* also check optional EQ/PT/PRIO */
-	valid_any = valid_any || pf_non_default_sched(gt, vfid);
+	valid_any = valid_any || pf_non_default_sched(gt, vfid) ||
+		xe_gt_sriov_pf_config_get_debug_log_locked(gt, vfid);
 
 	return valid_all ? 0 : valid_any ? -ENOKEY : -ENODATA;
 }
@@ -3334,6 +3340,13 @@ static int pf_restore_vf_config_klv(struct xe_gt *gt, unsigned int vfid,
 		if (len != GUC_KLV_VF_CFG_PREEMPT_TIMEOUT_LEN)
 			return -EBADMSG;
 		return pf_provision_preempt_timeout(gt, vfid, value[0]);
+
+	case GUC_KLV_VF_CFG_GUC_LOG_ENABLE_KEY:
+		if (len != GUC_KLV_VF_CFG_GUC_LOG_ENABLE_LEN || value[0] > 1)
+			return -EBADMSG;
+		if (!xe_gt_sriov_pf_debug_log_supported(gt))
+			return -EKEYREJECTED;
+		return xe_gt_sriov_pf_config_set_debug_log_locked(gt, vfid, value[0]);
 
 	/* auto-generate case statements */
 #define define_threshold_key_to_provision_case(TAG, NAME, VER...)			\
