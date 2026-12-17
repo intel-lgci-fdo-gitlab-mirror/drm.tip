@@ -42,6 +42,7 @@ struct xe_config_group_device {
 			u64 gt_types_allowed;
 			int guc_log_level;
 			u32 migrate_ulls_period_ms;
+			u8 guc_log_target;
 			bool enable_multi_queue;
 			bool enable_psmi;
 			bool enable_vram_page_offline;
