@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/cleanup.h>
 #include <linux/find.h>
+#include <linux/panic.h>
 #include <linux/pci.h>
 #include <linux/string.h>
 
@@ -33,6 +34,10 @@
  * subdirectory of each xe configfs device. They are intended for hardware
  * and driver debugging and are not stable ABI. Using them is "at your own
  * risk".
+ *
+ * Writing any debug attribute taints the kernel with ``TAINT_TEST``. This
+ * makes it visible in bug reports when a non-standard or unsafe configuration
+ * was active.
  *
  * See the top-level ``Xe Configfs`` documentation in ``xe_configfs.c``
  * for how to create, probe and remove configfs devices. Once a device
@@ -746,6 +751,12 @@ static ssize_t engines_allowed_store(struct config_item *item, const char *page,
 		return -EBUSY;
 
 	dev->config.debug.engines_allowed = val;
+
+	/*
+	 * This parameter is for debug and testing only, so taint the kernel
+	 * to make this visible in bug reports.
+	 */
+	add_taint(TAINT_TEST, LOCKDEP_STILL_OK);
 
 	return len;
 }

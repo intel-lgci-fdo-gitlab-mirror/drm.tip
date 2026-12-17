@@ -25,11 +25,15 @@
  * xe_configfs_debug.c can reference them by symbol (attr_<name>) when
  * assembling its xe_configfs_debug_attrs[] array and its is_visible()
  * callback.
+ *
+ * Setting these parameters taints the kernel since these are intended
+ * for debug and testing purposes only.
  */
 
 #include <linux/cleanup.h>
 #include <linux/configfs.h>
 #include <linux/kernel.h>
+#include <linux/panic.h>
 #include <linux/string.h>
 #include <linux/sysfs.h>
 
@@ -57,6 +61,7 @@ static ssize_t _name##_store(struct config_item *item, const char *page, size_t 
 	if (xe_configfs_is_bound(dev)) \
 		return -EBUSY; \
 	dev->config.debug.params._name = val; \
+	add_taint(TAINT_TEST, LOCKDEP_STILL_OK); \
 	return len; \
 }
 
@@ -90,6 +95,7 @@ static ssize_t _name##_store(struct config_item *item, const char *page, size_t 
 	if (xe_configfs_is_bound(dev)) \
 		return -EBUSY; \
 	dev->config.debug.params._name = val; \
+	add_taint(TAINT_TEST, LOCKDEP_STILL_OK); \
 	return len; \
 }
 
