@@ -29,6 +29,10 @@ struct xe_guc_pc {
 	u32 stashed_min_freq;
 	/** @stashed_max_freq: Stash the current maximum freq */
 	u32 stashed_max_freq;
+	/** @default_min_freq: Default minimum frequency after platform adjustments */
+	u32 default_min_freq;
+	/** @default_max_freq: Default maximum frequency after platform adjustments */
+	u32 default_max_freq;
 	/** @freq_lock: Let's protect the frequencies */
 	struct mutex freq_lock;
 	/** @freq_ready: Only handle freq changes, if they are really ready */
