@@ -15,7 +15,7 @@ KernelVersion:	7.5
 Contact:	intel-xe@lists.freedesktop.org
 Description:
 		RO. Maximum achievable memory bandwidth reported by firmware, in
-		megabits per second (Mbps), as a decimal integer.
+		megabytes per second (MBps), as a decimal integer.
 		This is not a measurement of current memory bandwidth usage.
 
 		This sysfs file is present only on Crescent Island devices.
