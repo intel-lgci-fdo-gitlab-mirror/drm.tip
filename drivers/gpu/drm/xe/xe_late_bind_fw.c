@@ -13,6 +13,7 @@
 #include <drm/drm_print.h>
 
 #include "xe_configfs.h"
+#include "xe_configfs_debug.h"
 #include "xe_device.h"
 #include "xe_late_bind_fw.h"
 #include "xe_pcode.h"

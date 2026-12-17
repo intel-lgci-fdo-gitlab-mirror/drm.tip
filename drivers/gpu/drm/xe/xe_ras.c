@@ -10,6 +10,7 @@
 #include "xe_assert.h"
 #include "xe_bo.h"
 #include "xe_configfs.h"
+#include "xe_configfs_debug.h"
 #include "xe_cper.h"
 #include "xe_debugfs.h"
 #include "xe_device.h"

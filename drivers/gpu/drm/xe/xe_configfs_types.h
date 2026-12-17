@@ -32,17 +32,21 @@ struct xe_config_group_device {
 	 * type, entries are sorted alphabetically.
 	 */
 	struct xe_config_device {
-		struct wa_bb ctx_restore_mid_bb[XE_ENGINE_CLASS_MAX];
-		struct wa_bb ctx_restore_post_bb[XE_ENGINE_CLASS_MAX];
-		u64 engines_allowed;
-		u64 gt_types_allowed;
-		u32 migrate_ulls_period_ms;
-		u8 survivability_mode;
-		bool enable_multi_queue;
-		bool enable_psmi;
-		bool enable_vram_page_offline;
 		u32 bad_page_decay_secs;
-		bool force_ocode_load;
+		u8 survivability_mode;
+#if IS_ENABLED(CONFIG_DRM_XE_DEBUG)
+		struct {
+			struct wa_bb ctx_restore_mid_bb[XE_ENGINE_CLASS_MAX];
+			struct wa_bb ctx_restore_post_bb[XE_ENGINE_CLASS_MAX];
+			u64 engines_allowed;
+			u64 gt_types_allowed;
+			u32 migrate_ulls_period_ms;
+			bool enable_multi_queue;
+			bool enable_psmi;
+			bool enable_vram_page_offline;
+			bool force_ocode_load;
+		} debug;
+#endif
 		struct {
 			unsigned int max_vfs;
 			bool admin_only_pf;
