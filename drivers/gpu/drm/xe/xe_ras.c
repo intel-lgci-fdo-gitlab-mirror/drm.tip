@@ -1604,8 +1604,6 @@ int xe_ras_init(struct xe_device *xe)
 
 	xe_drm_ras_register_retired_pages(xe);
 
-	xe_drm_ras_register_retired_pages(xe);
-
 	/*
 	 * During probe, process and log any errors detected by firmware while the driver was not
 	 * loaded. Critical errors such as Punit and CSC are reported through Pcode init failure,
