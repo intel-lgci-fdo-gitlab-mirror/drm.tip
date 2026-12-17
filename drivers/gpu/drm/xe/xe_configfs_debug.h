@@ -5,7 +5,7 @@
 #ifndef _XE_CONFIGFS_DEBUG_H_
 #define _XE_CONFIGFS_DEBUG_H_
 
-#if IS_ENABLED(CONFIG_DRM_XE_DEBUG) && IS_ENABLED(CONFIG_CONFIGFS_FS)
+#if IS_ENABLED(CONFIG_DRM_XE_DEBUG)
 struct config_item_type;
 extern const struct config_item_type xe_configfs_debug_type;
 #endif
