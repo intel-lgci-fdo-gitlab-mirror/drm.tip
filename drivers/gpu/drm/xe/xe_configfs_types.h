@@ -9,6 +9,7 @@
 #include <linux/mutex.h>
 #include <linux/types.h>
 
+#include "xe_configfs_debug_params.h"
 #include "xe_hw_engine_types.h"
 #include "xe_pci_types.h"
 #include "xe_sriov_types.h"
@@ -40,13 +41,8 @@ struct xe_config_group_device {
 			struct wa_bb ctx_restore_post_bb[XE_ENGINE_CLASS_MAX];
 			u64 engines_allowed;
 			u64 gt_types_allowed;
-			int guc_log_level;
-			u32 migrate_ulls_period_ms;
-			u8 guc_log_target;
-			bool enable_multi_queue;
-			bool enable_psmi;
 			bool enable_vram_page_offline;
-			bool force_ocode_load;
+			struct xe_configfs_debug_params params;
 		} debug;
 #endif
 		struct {

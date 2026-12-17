@@ -15,6 +15,7 @@
 #include "instructions/xe_mi_commands.h"
 #include "xe_configfs.h"
 #include "xe_configfs_debug.h"
+#include "xe_configfs_debug_params.h"
 #include "xe_configfs_types.h"
 #include "xe_gt_types.h"
 #include "xe_guc_log.h"
@@ -853,48 +854,9 @@ static ssize_t gt_types_allowed_store(struct config_item *item, const char *page
  */
 int xe_configfs_get_guc_log_level(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_device(pdev);
-	int level = xe_modparam.guc_log_level;
+	int level = XE_CONFIGFS_DEBUG_PARAM_GET(pdev, guc_log_level);
 
-	if (!dev)
-		return level;
-
-	scoped_guard(mutex, &dev->lock) {
-		if (dev->config.debug.guc_log_level >= 0)
-			level = dev->config.debug.guc_log_level;
-	}
-	config_group_put(&dev->group);
-
-	return level;
-}
-
-static ssize_t guc_log_level_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = xe_configfs_subgroup_to_device(item);
-
-	return sprintf(page, "%d\n", dev->debug.guc_log_level);
-}
-
-static ssize_t guc_log_level_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
-	int val;
-	int ret;
-
-	ret = kstrtoint(page, 0, &val);
-	if (ret)
-		return ret;
-
-	if (val > GUC_LOG_LEVEL_MAX)
-		return -EINVAL;
-
-	guard(mutex)(&dev->lock);
-	if (xe_configfs_is_bound(dev))
-		return -EBUSY;
-
-	dev->config.debug.guc_log_level = val;
-
-	return len;
+	return level >= 0 ? level : xe_modparam.guc_log_level;
 }
 
 /**
@@ -905,44 +867,7 @@ static ssize_t guc_log_level_store(struct config_item *item, const char *page, s
  */
 u32 xe_configfs_get_migrate_ulls_period_ms(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_device(pdev);
-	u32 ret;
-
-	if (!dev)
-		return xe_configfs_device_defaults.debug.migrate_ulls_period_ms;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.debug.migrate_ulls_period_ms;
-	config_group_put(&dev->group);
-
-	return ret;
-}
-
-static ssize_t migrate_ulls_period_ms_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = xe_configfs_subgroup_to_device(item);
-
-	return sprintf(page, "%u\n", dev->debug.migrate_ulls_period_ms);
-}
-
-static ssize_t migrate_ulls_period_ms_store(struct config_item *item,
-					    const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
-	u32 val;
-	int ret;
-
-	ret = kstrtou32(page, 0, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (xe_configfs_is_bound(dev))
-		return -EBUSY;
-
-	dev->config.debug.migrate_ulls_period_ms = val;
-
-	return len;
+	return XE_CONFIGFS_DEBUG_PARAM_GET(pdev, migrate_ulls_period_ms);
 }
 
 /**
@@ -953,46 +878,7 @@ static ssize_t migrate_ulls_period_ms_store(struct config_item *item,
  */
 u8 xe_configfs_get_guc_log_target(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_device(pdev);
-	u8 target;
-
-	if (!dev)
-		return xe_configfs_device_defaults.debug.guc_log_target;
-
-	scoped_guard(mutex, &dev->lock)
-		target = dev->config.debug.guc_log_target;
-	config_group_put(&dev->group);
-
-	return target;
-}
-
-static ssize_t guc_log_target_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = xe_configfs_subgroup_to_device(item);
-
-	return sprintf(page, "%u\n", dev->debug.guc_log_target);
-}
-
-static ssize_t guc_log_target_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
-	u8 guc_log_target;
-	int ret;
-
-	ret = kstrtou8(page, 0, &guc_log_target);
-	if (ret)
-		return ret;
-
-	if (guc_log_target > GUC_LOG_TARGET_MAX)
-		return -EINVAL;
-
-	guard(mutex)(&dev->lock);
-	if (xe_configfs_is_bound(dev))
-		return -EBUSY;
-
-	dev->config.debug.guc_log_target = guc_log_target;
-
-	return len;
+	return XE_CONFIGFS_DEBUG_PARAM_GET(pdev, guc_log_target);
 }
 
 /**
@@ -1004,44 +890,7 @@ static ssize_t guc_log_target_store(struct config_item *item, const char *page, 
  */
 bool xe_configfs_get_enable_multi_queue(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_device(pdev);
-	bool ret;
-
-	if (!dev)
-		return true;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.debug.enable_multi_queue;
-	config_group_put(&dev->group);
-
-	return ret;
-}
-
-static ssize_t enable_multi_queue_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = xe_configfs_subgroup_to_device(item);
-
-	return sprintf(page, "%d\n", dev->debug.enable_multi_queue);
-}
-
-static ssize_t enable_multi_queue_store(struct config_item *item, const char *page,
-					size_t len)
-{
-	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
-	bool val;
-	int ret;
-
-	ret = kstrtobool(page, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (xe_configfs_is_bound(dev))
-		return -EBUSY;
-
-	dev->config.debug.enable_multi_queue = val;
-
-	return len;
+	return XE_CONFIGFS_DEBUG_PARAM_GET(pdev, enable_multi_queue);
 }
 
 /**
@@ -1052,43 +901,19 @@ static ssize_t enable_multi_queue_store(struct config_item *item, const char *pa
  */
 bool xe_configfs_get_psmi_enabled(struct pci_dev *pdev)
 {
-	struct xe_config_group_device *dev = find_device(pdev);
-	bool ret;
-
-	if (!dev)
-		return false;
-
-	scoped_guard(mutex, &dev->lock)
-		ret = dev->config.debug.enable_psmi;
-	config_group_put(&dev->group);
-
-	return ret;
+	return XE_CONFIGFS_DEBUG_PARAM_GET(pdev, enable_psmi);
 }
 
-static ssize_t enable_psmi_show(struct config_item *item, char *page)
+/**
+ * xe_configfs_get_force_ocode_load - get configfs force_ocode_load setting
+ * @pdev: pci device
+ *
+ * Return: true if the OCODE late-binding firmware should be loaded even when
+ * it is already reported as loaded, false otherwise (the default).
+ */
+bool xe_configfs_get_force_ocode_load(struct pci_dev *pdev)
 {
-	struct xe_config_device *dev = xe_configfs_subgroup_to_device(item);
-
-	return sprintf(page, "%d\n", dev->debug.enable_psmi);
-}
-
-static ssize_t enable_psmi_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
-	bool val;
-	int ret;
-
-	ret = kstrtobool(page, &val);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (xe_configfs_is_bound(dev))
-		return -EBUSY;
-
-	dev->config.debug.enable_psmi = val;
-
-	return len;
+	return XE_CONFIGFS_DEBUG_PARAM_GET(pdev, force_ocode_load);
 }
 
 /**
@@ -1139,85 +964,53 @@ static ssize_t enable_vram_page_offline_store(struct config_item *item,
 	return len;
 }
 
-bool xe_configfs_get_force_ocode_load(struct pci_dev *pdev)
-{
-	struct xe_config_group_device *dev = find_device(pdev);
-	bool force_load;
-
-	if (!dev)
-		return xe_configfs_device_defaults.debug.force_ocode_load;
-
-	scoped_guard(mutex, &dev->lock)
-		force_load = dev->config.debug.force_ocode_load;
-	config_group_put(&dev->group);
-
-	return force_load;
-}
-
-static ssize_t force_ocode_load_show(struct config_item *item, char *page)
-{
-	struct xe_config_device *dev = xe_configfs_subgroup_to_device(item);
-
-	return sprintf(page, "%d\n", dev->debug.force_ocode_load);
-}
-
-static ssize_t force_ocode_load_store(struct config_item *item, const char *page, size_t len)
-{
-	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
-	bool force_load;
-	int ret;
-
-	ret = kstrtobool(page, &force_load);
-	if (ret)
-		return ret;
-
-	guard(mutex)(&dev->lock);
-	if (xe_configfs_is_bound(dev))
-		return -EBUSY;
-
-	dev->config.debug.force_ocode_load = force_load;
-
-	return len;
-}
-
 CONFIGFS_ATTR(, ctx_restore_mid_bb);
 CONFIGFS_ATTR(, ctx_restore_post_bb);
 CONFIGFS_ATTR(, engines_allowed);
 CONFIGFS_ATTR(, gt_types_allowed);
-CONFIGFS_ATTR(, guc_log_level);
-CONFIGFS_ATTR(, migrate_ulls_period_ms);
-CONFIGFS_ATTR(, guc_log_target);
-CONFIGFS_ATTR(, enable_multi_queue);
-CONFIGFS_ATTR(, enable_psmi);
 CONFIGFS_ATTR(, enable_vram_page_offline);
-CONFIGFS_ATTR(, force_ocode_load);
 
 static struct configfs_attribute *xe_configfs_debug_attrs[] = {
 	&attr_ctx_restore_mid_bb,
 	&attr_ctx_restore_post_bb,
 	&attr_engines_allowed,
 	&attr_gt_types_allowed,
-	&attr_guc_log_level,
-	&attr_migrate_ulls_period_ms,
-	&attr_guc_log_target,
-	&attr_enable_multi_queue,
-	&attr_enable_psmi,
 	&attr_enable_vram_page_offline,
-	&attr_force_ocode_load,
+	XE_CONFIGFS_DEBUG_PARAMS_FOR_EACH(XE_PARAM_ATTR_PTR)
 	NULL,
 };
+
+/*
+ * Per-parameter visibility predicates.
+ *
+ * XE_PARAM_VISIBLE_ALWAYS - attribute is always shown.
+ *
+ * These macros are only evaluated here, where the platform descriptor is
+ * reachable. xe_configfs_debug_params.h treats them as opaque tokens.
+ */
+#define XE_PARAM_VISIBLE_ALWAYS(_item) \
+	(true)
+
 static bool xe_configfs_debug_is_visible(struct config_item *item,
 					 const struct configfs_attribute *attr, int n)
 {
 	struct xe_config_group_device *dev = xe_configfs_subgroup_to_group_device(item);
 
-	if (attr == &attr_enable_vram_page_offline) {
-		if (!dev->desc->is_dgfx || dev->desc->platform != XE_CRESCENTISLAND)
-			return false;
-	}
+	if (attr == &attr_enable_vram_page_offline)
+		return dev->desc->is_dgfx && dev->desc->platform == XE_CRESCENTISLAND;
+
+#define _XE_PARAM_VIS_CHECK(_T, _name, _def, _val, _vis) \
+	do { \
+		if (attr == &attr_##_name) \
+			return _vis(item); \
+	} while (0);
+	XE_CONFIGFS_DEBUG_PARAMS_FOR_EACH(_XE_PARAM_VIS_CHECK)
+#undef _XE_PARAM_VIS_CHECK
 
 	return true;
 }
+
+#undef XE_PARAM_VISIBLE_ALWAYS
 
 static struct configfs_group_operations xe_configfs_debug_group_ops = {
 	.is_visible	= xe_configfs_debug_is_visible,
