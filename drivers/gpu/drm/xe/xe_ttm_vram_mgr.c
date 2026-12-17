@@ -818,8 +818,8 @@ static int xe_ttm_vram_purge_page(struct xe_device *xe, struct xe_bo *bo)
 	 * The caller's user+pinned check was lockless (mgr->lock only), so an
 	 * external pin can race in before we get here. Re-validate now that
 	 * we hold the reservation lock and reject the purge instead of
-	 * unpinning a BO userspace still expects to be resident. Request SBR
-	 * the same way the caller's own critical-BO check does.
+	 * unpinning a BO userspace still expects to be resident. Fail with
+	 * -EIO the same way the caller's own critical-BO check does.
 	 */
 	if (xe_bo_is_user(bo) && xe_bo_is_pinned(bo)) {
 		xe_bo_unlock(bo);
@@ -958,9 +958,9 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 				    (xe_bo_is_user(pbo) && xe_bo_is_pinned(pbo)))) {
 				kfree(nentry);
 				pbo_to_put = pbo;
-				drm_err(&xe->drm,
-					"%s: addr: 0x%llx is critical kernel bo, requesting SBR\n",
-					__func__, addr);
+				drm_dbg(&xe->drm,
+					"Page at addr:0x%llx belongs to a critical BO\n",
+					addr);
 				break;
 			}
 			/* Queue free(to-be-purged) pages */
@@ -996,7 +996,7 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 	/* Deferred put outside lock to avoid recursive deadlock */
 	if (pbo_to_put) {
 		xe_bo_put(pbo_to_put);
-		/* Hint System controller driver for reset with -EIO  */
+		/* -EIO tells the caller that the device needs a reset */
 		return -EIO;
 	}
 
@@ -1013,9 +1013,9 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 		xe_bo_put(pbo);
 		if (ret == -EIO) {
 			/* Raced into an external pin after the lockless check above */
-			drm_err(&xe->drm,
-				"%s: addr: 0x%llx became externally pinned, requesting SBR\n",
-				__func__, addr);
+			drm_dbg(&xe->drm,
+				"Page at addr:0x%llx became externally pinned\n",
+				addr);
 			return ret;
 		}
 		if (ret)
@@ -1047,7 +1047,7 @@ static struct xe_vram_region *xe_ttm_vram_addr_to_region(struct xe_device *xe, u
 
 	/*
 	 * Return an explicit error pointer so the caller knows the addr
-	 * is invalid and should be ignored, NOT SBR.
+	 * is invalid and should be ignored, NOT reset.
 	 */
 	return ERR_PTR(-EOPNOTSUPP);
 }
@@ -1095,9 +1095,8 @@ int xe_ttm_vram_handle_addr_fault(struct xe_device *xe, u64 addr, bool permanent
 		return PTR_ERR(vr);
 	}
 	if (!vr) {
-		drm_err(&xe->drm, "%s:%d GSM addr:%llx error requesting SBR\n",
-			__func__, __LINE__, addr);
-		/* Hint System controller driver for reset with -EIO  */
+		drm_dbg(&xe->drm, "Address %llx is in the stolen area\n", addr);
+		/* -EIO tells the caller that the device needs a reset */
 		return -EIO;
 	}
 	vram_mgr = &vr->ttm;
