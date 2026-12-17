@@ -155,12 +155,14 @@ static inline bool xe_gt_recovery_pending(struct xe_gt *gt)
  * @gt: the GT object
  * @class: hwe class type
  *
- * Return: true if the hw engine class supports multi queue, else false
+ * Return: true if the hw engine class supports multi queue and multi queue
+ * is not disabled, else false
  */
 static inline bool xe_gt_supports_multi_queue(const struct xe_gt *gt,
 					      enum xe_engine_class class)
 {
-	return gt->info.multi_queue_engine_class_mask & BIT(class);
+	return !gt->info.multi_queue_disabled &&
+	       (gt->info.multi_queue_engine_class_mask & BIT(class));
 }
 
 /**
@@ -169,11 +171,13 @@ static inline bool xe_gt_supports_multi_queue(const struct xe_gt *gt,
  *
  * @gt: the GT object (may be NULL)
  *
- * Return: true if any engine class on @gt supports multi queue, else false
+ * Return: true if any engine class on @gt supports multi queue and multi
+ * queue is not disabled, else false
  */
 static inline bool xe_gt_has_multi_queue(const struct xe_gt *gt)
 {
-	return gt && gt->info.multi_queue_engine_class_mask;
+	return gt && !gt->info.multi_queue_disabled &&
+	       gt->info.multi_queue_engine_class_mask;
 }
 
 /**
@@ -183,7 +187,7 @@ static inline bool xe_gt_has_multi_queue(const struct xe_gt *gt)
  */
 static inline void xe_gt_disable_multi_queue(struct xe_gt *gt)
 {
-	gt->info.multi_queue_engine_class_mask = 0;
+	gt->info.multi_queue_disabled = 1;
 }
 
 #endif

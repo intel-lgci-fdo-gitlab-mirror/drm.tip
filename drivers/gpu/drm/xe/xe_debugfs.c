@@ -241,7 +241,8 @@ static int info(struct seq_file *m, void *data)
 		drm_printf(&p, "gt%d engines", id);
 		print_engine_mask(&p, gt, gt->info.engine_mask);
 		drm_printf(&p, "gt%d multi_queue_engine_classes", id);
-		print_engine_class_mask(&p, gt->info.multi_queue_engine_class_mask);
+		print_engine_class_mask(&p, xe_gt_has_multi_queue(gt) ?
+					gt->info.multi_queue_engine_class_mask : 0);
 	}
 
 	return 0;

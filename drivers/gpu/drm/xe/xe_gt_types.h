@@ -154,8 +154,9 @@ struct xe_gt {
 		/** @info.gmdid: raw GMD_ID value from hardware */
 		u32 gmdid;
 		/**
-		 * @info.multi_queue_engine_class_mask: Bitmask of engine classes with
-		 * multi queue support enabled.
+		 * @info.multi_queue_engine_class_mask: Bitmask of engine classes
+		 * whose hardware supports multi queue. Not cleared if multi queue
+		 * is disabled, see @info.multi_queue_disabled.
 		 */
 		u16 multi_queue_engine_class_mask;
 		/** @info.id: Unique ID of this GT within the PCI Device */
@@ -178,6 +179,11 @@ struct xe_gt {
 		u8 has_xe2_blt_instructions:1;
 		/** @info.has_wmtp_disabled: hardware fuse indicates WMTP is disabled */
 		u8 has_wmtp_disabled:1;
+		/**
+		 * @info.multi_queue_disabled: multi queue is disabled on this GT,
+		 * e.g. via configfs, even if the hardware supports it.
+		 */
+		u8 multi_queue_disabled:1;
 		/**
 		 * @info.num_geometry_xecore_fuse_regs: Number of 32b-bit fuse
 		 * registers the geometry XeCore mask spans.

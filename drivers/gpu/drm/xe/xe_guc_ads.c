@@ -16,7 +16,6 @@
 #include "regs/xe_gt_regs.h"
 #include "regs/xe_guc_regs.h"
 #include "xe_bo.h"
-#include "xe_configfs.h"
 #include "xe_gt.h"
 #include "xe_gt_ccs_mode.h"
 #include "xe_gt_mcr.h"
@@ -403,10 +402,11 @@ static void guc_waklv_init(struct xe_guc_ads *ads)
 	/*
 	 * On GuC firmware 70.66 and above, use the Feature KLV (shared with the
 	 * WA KLV buffer); older firmware uses GUC_CTL_DISABLE_MULTI_QUEUE in
-	 * the init params instead. Only the primary GT supports multi-queue.
+	 * the init params instead. Only GuC builds for multi-queue capable
+	 * hardware know this KLV, and some others fail to load if it is sent.
 	 */
-	if (xe_gt_is_main_type(gt) &&
-	    !xe_configfs_get_enable_multi_queue(to_pci_dev(gt_to_xe(gt)->drm.dev)) &&
+	if (gt->info.multi_queue_engine_class_mask &&
+	    gt->info.multi_queue_disabled &&
 	    GUC_FIRMWARE_VER_AT_LEAST(&gt->uc.guc, 70, 66)) {
 		u32 data = 1;
 

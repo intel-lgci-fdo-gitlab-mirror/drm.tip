@@ -93,6 +93,7 @@ static u32 guc_ctl_debug_flags(struct xe_guc *guc)
 static u32 guc_ctl_feature_flags(struct xe_guc *guc)
 {
 	struct xe_device *xe = guc_to_xe(guc);
+	struct xe_gt *gt = guc_to_gt(guc);
 	u32 flags = GUC_CTL_ENABLE_LITE_RESTORE;
 
 	if (!xe->info.skip_guc_pc)
@@ -111,7 +112,8 @@ static u32 guc_ctl_feature_flags(struct xe_guc *guc)
 	 * On GuC firmware 70.66 and above, the GUC_FEATURE_KLV_DISABLE_MULTI_QUEUE
 	 * Feature KLV is used instead.
 	 */
-	if (!xe_configfs_get_enable_multi_queue(to_pci_dev(xe->drm.dev)) &&
+	if (gt->info.multi_queue_engine_class_mask &&
+	    gt->info.multi_queue_disabled &&
 	    !GUC_FIRMWARE_VER_AT_LEAST(guc, 70, 66))
 		flags |= GUC_CTL_DISABLE_MULTI_QUEUE;
 
