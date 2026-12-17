@@ -1317,14 +1317,22 @@ guc_exec_queue_run_job(struct drm_sched_job *drm_job)
 	trace_xe_sched_job_run(job);
 
 	if (is_pt_job(job)) {
+		struct xe_device *xe = guc_to_xe(guc);
+		struct xe_device_io io;
+		int err;
+
 		xe_gt_assert(guc_to_gt(guc), !exec_queue_registered(q));
 
-		run_pt_job(guc_to_xe(guc), job,
-			   killed_or_banned_or_wedged_or_error);
-		put_pt_job(guc_to_xe(guc), job);
+		/* The caller may have stopped waiting for this bind. */
+		err = xe_device_io_get(xe, &io);
+		if (!err) {
+			run_pt_job(xe, job, killed_or_banned_or_wedged_or_error);
+			xe_device_io_put(&io);
+		}
+		put_pt_job(xe, job);
 		dma_fence_put(job->fence);	/* Drop ref from xe_sched_job_arm */
 
-		return NULL;
+		return err ? ERR_PTR(err) : NULL;
 	} else if (!killed_or_banned_or_wedged_or_error) {
 		if (xe_exec_queue_is_multi_queue_secondary(q)) {
 			struct xe_exec_queue *primary = xe_exec_queue_multi_queue_primary(q);
@@ -1438,6 +1446,16 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
 	 */
 	if (!guc->submission_state.initialized)
 		return;
+
+	/*
+	 * System suspend stopped submission. Do not reset a GuC that
+	 * failed to resume or whose restart was skipped.
+	 */
+	if (xe_wedged_permanent(xe) && xe->wedged.pm_state != XE_WEDGE_PM_ACTIVE &&
+	    !(xe->wedged.resumed_gt_mask & BIT(guc_to_gt(guc)->info.id))) {
+		xe_guc_submit_pause_abort(guc);
+		return;
+	}
 
 	if (xe_wedge_mode_is_no_reset(xe)) {
 		mutex_lock(&guc->submission_state.lock);
@@ -1765,7 +1783,7 @@ trigger_reset:
 			       xe_sched_job_seqno(job), xe_sched_job_lrc_seqno(job),
 			       q->guc->id, q->flags);
 
-	if (!wedged) {
+	if (!wedged && !xe_wedged_permanent(xe)) {
 		if (timeout_needs_gt_reset(q, job, skip_timeout_check)) {
 			if (!xe_sched_invalidate_job(job, 2)) {
 				clear_exec_queue_banned(q);
@@ -2224,6 +2242,12 @@ static int guc_exec_queue_init(struct xe_exec_queue *q)
 	q->entity = &ge->entity;
 
 	mutex_lock(&guc->submission_state.lock);
+	if (xe_device_io_blocked(guc_to_xe(guc))) {
+		mutex_unlock(&guc->submission_state.lock);
+		err = -ECANCELED;
+		goto err_entity;
+	}
+
 	if (xe_guc_read_stopped(guc) || vf_recovery(guc))
 		xe_sched_stop(sched);
 	publish_guc_id(guc, q);
@@ -2251,6 +2275,9 @@ static int guc_exec_queue_init(struct xe_exec_queue *q)
 
 	return 0;
 
+err_entity:
+	q->entity = NULL;
+	xe_sched_entity_fini(&ge->entity);
 err_sched:
 	xe_sched_fini(&ge->sched);
 err_release_id:
@@ -3363,8 +3390,9 @@ void xe_guc_submit_pause_abort(struct xe_guc *guc)
 		if (q->guc->id != index)
 			continue;
 
-		xe_sched_submission_start(sched);
+		/* A restarted scheduler must never submit a paused job. */
 		guc_exec_queue_kill(q);
+		xe_sched_submission_start(sched);
 	}
 	mutex_unlock(&guc->submission_state.lock);
 }

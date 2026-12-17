@@ -1162,8 +1162,8 @@ static int __guc_ct_send_locked(struct xe_guc_ct *ct, const u32 *action,
 	xe_gt_assert(gt, g2h_len || !num_g2h);
 	lockdep_assert_held(&ct->lock);
 
-	if (xe_wedged_permanent(ct_to_xe(ct))) {
-		ret = -ENOTRECOVERABLE;
+	if (xe_device_io_blocked(ct_to_xe(ct))) {
+		ret = xe_wedged_permanent(ct_to_xe(ct)) ? -ENOTRECOVERABLE : -ECANCELED;
 		goto out;
 	}
 
@@ -1283,7 +1283,7 @@ static bool guc_ct_send_wait_for_retry(struct xe_guc_ct *ct, u32 len,
 
 		ret = dequeue_one_g2h(ct);
 		if (ret < 0) {
-			if (ret != -ECANCELED)
+			if (ret != -ECANCELED && ret != -ENOTRECOVERABLE)
 				xe_gt_err(ct_to_gt(ct), "CTB receive failed (%pe)\n",
 					  ERR_PTR(ret));
 			return false;
@@ -1320,6 +1320,10 @@ try_again:
 	return ret;
 
 broken:
+	/* A stopped device cannot return credits. */
+	if (xe_device_io_blocked(ct_to_xe(ct)))
+		return xe_wedged_permanent(ct_to_xe(ct)) ? -ENOTRECOVERABLE : -ECANCELED;
+
 	xe_log_err(gt, GUC, -EDEADLK, "CT: No forward progress on H2G\n");
 	CT_DEAD(ct, &ct->ctbs.h2g, DEADLOCK);
 
@@ -1456,6 +1460,9 @@ void xe_guc_ct_send_flush(struct xe_guc_ct *ct)
 	struct guc_ctb *h2g = &ct->ctbs.h2g;
 
 	lockdep_assert_held(&ct->lock);
+
+	if (xe_device_io_blocked(xe) || !xe_guc_ct_enabled(ct))
+		return;
 
 	xe_device_wmb(xe);
 	desc_write(xe, h2g, tail, h2g->info.tail);
@@ -1940,8 +1947,8 @@ static int g2h_read(struct xe_guc_ct *ct, u32 *msg, bool fast_path)
 	lockdep_assert_held(&ct->fast_lock);
 
 	/* Keep in sync with g2h_err_is_fatal() */
-	if (xe_wedged_permanent(xe))
-		return -ENOTRECOVERABLE;
+	if (xe_device_io_blocked(xe))
+		return xe_wedged_permanent(xe) ? -ENOTRECOVERABLE : -ECANCELED;
 
 	if (ct->state == XE_GUC_CT_STATE_DISABLED)
 		return -ENODEV;

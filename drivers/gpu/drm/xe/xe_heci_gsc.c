@@ -87,10 +87,8 @@ static void heci_gsc_release_dev(struct device *dev)
 	kfree(adev);
 }
 
-static void xe_heci_gsc_fini(void *arg)
+void xe_heci_gsc_remove_device(struct xe_heci_gsc *heci_gsc)
 {
-	struct xe_heci_gsc *heci_gsc = arg;
-
 	if (heci_gsc->adev) {
 		struct auxiliary_device *aux_dev = &heci_gsc->adev->aux_dev;
 
@@ -98,6 +96,13 @@ static void xe_heci_gsc_fini(void *arg)
 		auxiliary_device_uninit(aux_dev);
 		heci_gsc->adev = NULL;
 	}
+}
+
+static void xe_heci_gsc_fini(void *arg)
+{
+	struct xe_heci_gsc *heci_gsc = arg;
+
+	xe_heci_gsc_remove_device(heci_gsc);
 
 	if (heci_gsc->irq >= 0)
 		irq_free_desc(heci_gsc->irq);

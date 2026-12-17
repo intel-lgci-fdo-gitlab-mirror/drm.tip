@@ -7,6 +7,7 @@
 
 #include <drm/drm_util.h>
 #include <linux/device.h>
+#include <linux/pci.h>
 #include <linux/pm_runtime.h>
 #include <linux/workqueue.h>
 
@@ -262,10 +263,20 @@ static unsigned int xe_force_wake_sleep_locked(struct xe_force_wake *fw,
 					       unsigned int mask)
 {
 	struct xe_gt *gt = fw->gt;
+	struct device *dev = gt_to_xe(gt)->drm.dev;
 	struct xe_force_wake_domain *domain;
 	unsigned int tmp, ack_fail = 0;
 
 	lockdep_assert_held(&fw->lock);
+
+	/*
+	 * A frozen PCI channel cannot acknowledge sleep requests. Drop
+	 * the unreferenced domains without touching the registers.
+	 */
+	if (dev_is_pci(dev) && pci_channel_offline(to_pci_dev(dev))) {
+		fw->awake_domains &= ~mask;
+		return 0;
+	}
 
 	for_each_fw_domain_masked(domain, mask, fw, tmp)
 		domain_sleep(gt, domain);

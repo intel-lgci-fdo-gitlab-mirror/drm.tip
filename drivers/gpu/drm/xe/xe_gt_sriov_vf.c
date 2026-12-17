@@ -1412,8 +1412,10 @@ static int vf_post_migration_fixups(struct xe_gt *gt)
 	return 0;
 }
 
-static void vf_post_migration_rearm(struct xe_gt *gt)
+static int vf_post_migration_rearm(struct xe_gt *gt)
 {
+	int err;
+
 	VF_MIGRATION_INJECT_WAIT(gt, RESTART_JOBS);
 
 	/*
@@ -1421,10 +1423,14 @@ static void vf_post_migration_rearm(struct xe_gt *gt)
 	 * must be working at this point, since the recovery did started,
 	 * but the rest was not enabled using the procedure from spec.
 	 */
-	xe_irq_resume(gt_to_xe(gt));
+	err = xe_irq_resume(gt_to_xe(gt));
+	if (err)
+		return err;
 
 	xe_guc_ct_restart(&gt->uc.guc.ct);
 	xe_guc_submit_unpause_prepare_vf(&gt->uc.guc);
+
+	return 0;
 }
 
 static void vf_post_migration_kickstart(struct xe_gt *gt)
@@ -1514,7 +1520,10 @@ static void vf_post_migration_recovery(struct xe_gt *gt)
 		goto fail;
 
 	vf_post_migration_mark_fixups_done(gt);
-	vf_post_migration_rearm(gt);
+
+	err = vf_post_migration_rearm(gt);
+	if (err)
+		goto fail;
 
 	err = vf_post_migration_resfix_done(gt, marker);
 	if (err) {

@@ -6,11 +6,13 @@
 #ifndef _XE_DEVICE_H_
 #define _XE_DEVICE_H_
 
+#include <drm/drm_drv.h>
 #include <drm/drm_util.h>
 
 #include "xe_device_types.h"
 #include "xe_gt_types.h"
 #include "xe_sriov.h"
+#include "xe_wedge.h"
 
 struct xe_vm;
 
@@ -204,6 +206,47 @@ static inline void xe_device_clear_in_reset(struct xe_device *xe)
 {
 	atomic_set(&xe->in_reset, 0);
 }
+
+struct xe_device_io {
+	struct srcu_struct *srcu;
+	int drm_idx;
+	int xe_idx;
+};
+
+static inline void xe_device_io_put(struct xe_device_io *io)
+{
+	srcu_read_unlock(io->srcu, io->xe_idx);
+	drm_dev_exit(io->drm_idx);
+}
+
+/**
+ * xe_device_io_get - Enter a device access critical section
+ * @xe: Xe device
+ * @io: Reader state to pass to xe_device_io_put() on success
+ *
+ * DRM protects against unplug. AER and permanent wedge isolation only
+ * wait for this device's I/O readers. Check the state after entering both.
+ * Keep userspace copies and waits for external fences outside this scope.
+ *
+ * Return: 0 on success, -ENODEV after unplug, or -ECANCELED when
+ * device I/O is blocked.
+ */
+static inline int xe_device_io_get(struct xe_device *xe, struct xe_device_io *io)
+{
+	if (!drm_dev_enter(&xe->drm, &io->drm_idx))
+		return -ENODEV;
+
+	io->srcu = &xe->io_srcu;
+	io->xe_idx = srcu_read_lock(io->srcu);
+	if (xe_device_io_blocked(xe)) {
+		xe_device_io_put(io);
+		return -ECANCELED;
+	}
+
+	return 0;
+}
+
+void xe_device_io_drain(struct xe_device *xe);
 
 u32 xe_device_ccs_bytes(struct xe_device *xe, u64 size);
 

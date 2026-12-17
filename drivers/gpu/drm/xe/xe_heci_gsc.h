@@ -34,6 +34,7 @@ struct xe_heci_gsc {
 };
 
 int xe_heci_gsc_init(struct xe_device *xe);
+void xe_heci_gsc_remove_device(struct xe_heci_gsc *heci_gsc);
 void xe_heci_gsc_irq_handler(struct xe_device *xe, u32 iir);
 void xe_heci_csc_irq_handler(struct xe_device *xe, u32 iir);
 

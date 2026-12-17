@@ -6,12 +6,17 @@
 #include <drm/drm_drv.h>
 #include <drm/drm_managed.h>
 
+#include "display/xe_display.h"
 #include "xe_assert.h"
+#include "xe_bo.h"
 #include "xe_defaults.h"
 #include "xe_device.h"
+#include "xe_force_wake.h"
 #include "xe_gt.h"
 #include "xe_gt_printk.h"
 #include "xe_guc_ads.h"
+#include "xe_heci_gsc.h"
+#include "xe_irq.h"
 #include "xe_log.h"
 #include "xe_module.h"
 #include "xe_pm.h"
@@ -112,9 +117,45 @@ void xe_wedge_put(struct xe_device *xe)
 	xe_pm_runtime_put(xe);
 }
 
+static void wedge_declare_gts(struct xe_device *xe)
+{
+	struct xe_gt *gt;
+	u8 id;
+
+	for_each_initialized_gt(gt, xe, id)
+		xe_gt_wedge_declare(gt);
+}
+
 static void wedge_work(struct work_struct *work)
 {
 	struct xe_device *xe = container_of(work, struct xe_device, wedged.work);
+	struct xe_gt *gt;
+	u8 id;
+
+	if (xe->wedged.deferred_gt)
+		wedge_declare_gts(xe);
+
+	/* Run GT recovery before draining readers that may be waiting on it. */
+	for_each_initialized_gt(gt, xe, id)
+		flush_work(&gt->wedge.worker);
+
+	xe_device_io_drain(xe);
+
+	if (xe->wedged.pm_state != XE_WEDGE_PM_SUSPENDED) {
+		/* A failed GT restart can still leave display and IRQs live. */
+		xe_display_shutdown(xe);
+		xe_display_unregister(xe);
+
+		/* MEI needs the GSC interrupt to stop cleanly. */
+		xe_heci_gsc_remove_device(&xe->heci_gsc);
+
+		xe_irq_suspend(xe);
+		for_each_initialized_gt(gt, xe, id)
+			xe_force_wake_stop(gt_to_fw(gt));
+		pci_clear_master(to_pci_dev(xe->drm.dev));
+	}
+
+	xe_bo_revoke_vram_mmaps(xe);
 
 	/* Notify userspace of wedged device */
 	drm_dev_wedged_event(&xe->drm, xe->wedged.method, NULL);
@@ -146,18 +187,21 @@ static void wedge_work(struct work_struct *work)
  */
 void xe_wedge_declare(struct xe_device *xe, unsigned long method)
 {
-	struct xe_gt *gt;
-	u8 id;
-
 	if (xe->wedged.mode == XE_WEDGED_MODE_NEVER) {
 		xe_dbg(xe, "Wedged mode is forcibly disabled\n");
 		return;
 	}
 
-	if (atomic_xchg(&xe->wedged.perm, 1))
-		return;
+	scoped_guard(spinlock_irqsave, &xe->wedged.lock) {
+		if (xe->wedged.stopping ||
+		    atomic_cmpxchg(&xe->wedged.state, XE_WEDGE_ACTIVE, XE_WEDGE_PERMANENT))
+			return;
+
+		xe->wedged.deferred_gt = xe->wedged.pm_state != XE_WEDGE_PM_ACTIVE;
+	}
 
 	xe_wedge_get(xe);
+	wake_up_all(&xe->ufence_wq);
 	xe->needs_flr_on_fini = true;
 
 	xe_log_err_fatal(xe, WEDGED, -EIO, "Device declared wedged!\n");
@@ -168,8 +212,8 @@ void xe_wedge_declare(struct xe_device *xe, unsigned long method)
 		xe_err_once(xe, "Please file a _new_ bug report at %s\n",
 			    XE_BUG_URL);
 
-	for_each_initialized_gt(gt, xe, id)
-		xe_gt_wedge_declare(gt);
+	if (!xe->wedged.deferred_gt)
+		wedge_declare_gts(xe);
 
 	/*
 	 * XE_WEDGED_MODE_UPON_ANY_HANG_NO_RESET is intended for debugging
@@ -181,7 +225,98 @@ void xe_wedge_declare(struct xe_device *xe, unsigned long method)
 	else
 		xe->wedged.method = method;
 
-	schedule_work(&xe->wedged.work);
+	scoped_guard(spinlock_irqsave, &xe->wedged.lock) {
+		if (xe->wedged.ready)
+			schedule_work(&xe->wedged.work);
+		complete_all(&xe->wedged.prepared);
+	}
+}
+
+static void wedge_start_locked(struct xe_device *xe)
+{
+	lockdep_assert_held(&xe->wedged.lock);
+
+	if (xe->wedged.ready)
+		return;
+
+	xe->wedged.ready = true;
+	if (completion_done(&xe->wedged.prepared))
+		schedule_work(&xe->wedged.work);
+}
+
+void xe_wedge_start(struct xe_device *xe)
+{
+	guard(spinlock_irqsave)(&xe->wedged.lock);
+
+	wedge_start_locked(xe);
+}
+
+/* No device I/O reader may be held while waiting for isolation. */
+void xe_wedge_wait(struct xe_device *xe)
+{
+	wait_for_completion(&xe->wedged.prepared);
+	flush_work(&xe->wedged.work);
+}
+
+/*
+ * Commit to powering PCI down under the same lock that admits the first
+ * declaration. A declaration that won the race must finish isolation first.
+ */
+void xe_wedge_suspend(struct xe_device *xe)
+{
+	scoped_guard(spinlock_irqsave, &xe->wedged.lock) {
+		if (!xe_wedged_permanent(xe)) {
+			xe->wedged.ready = false;
+			xe->wedged.pm_state = XE_WEDGE_PM_SUSPENDED;
+			xe->wedged.resumed_gt_mask = 0;
+			return;
+		}
+	}
+
+	xe_wedge_wait(xe);
+}
+
+/*
+ * The first caller releases isolation after GT restart or on an early
+ * exit from resume. A later error must not downgrade a running GT to
+ * software-only cleanup.
+ */
+void xe_wedge_resume(struct xe_device *xe, enum xe_wedge_pm_state state,
+		     unsigned long resumed_gt_mask)
+{
+	guard(spinlock_irqsave)(&xe->wedged.lock);
+
+	if (xe->wedged.ready)
+		return;
+
+	xe->wedged.pm_state = state;
+	xe->wedged.resumed_gt_mask = resumed_gt_mask;
+	wedge_start_locked(xe);
+}
+
+void xe_wedge_stop(struct xe_device *xe)
+{
+	struct xe_gt *gt;
+	bool ready;
+	u8 id;
+
+	scoped_guard(spinlock_irqsave, &xe->wedged.lock) {
+		xe->wedged.stopping = true;
+		if (xe->wedged.pm_state != XE_WEDGE_PM_ACTIVE)
+			wedge_start_locked(xe);
+		ready = xe->wedged.ready;
+	}
+
+	if (!xe_wedged_permanent(xe))
+		return;
+
+	xe_wedge_wait(xe);
+	if (ready)
+		return;
+
+	/* Probe failed before the isolation worker was enabled. */
+	for_each_initialized_gt(gt, xe, id)
+		flush_work(&gt->wedge.worker);
 }
 
 static const char *wedge_mode_to_string(enum xe_wedged_mode mode)
@@ -297,7 +432,7 @@ static void xe_wedge_fini(struct drm_device *drm, void *arg)
 
 	disable_work_sync(&xe->wedged.work);
 
-	if (xe_wedged_permanent(xe))
+	if (xe_device_io_blocked(xe))
 		xe_wedge_put(xe);
 
 	xe_assert(xe, !xe_wedged(xe));
@@ -311,6 +446,8 @@ static void xe_wedge_fini(struct drm_device *drm, void *arg)
  */
 int xe_wedge_init(struct xe_device *xe)
 {
+	spin_lock_init(&xe->wedged.lock);
+	init_completion(&xe->wedged.prepared);
 	INIT_WORK(&xe->wedged.work, wedge_work);
 
 	xe->wedged.mode = wedge_validate_mode(xe, xe_modparam.wedged_mode) ?

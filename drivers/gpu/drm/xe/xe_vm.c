@@ -587,7 +587,7 @@ static void preempt_rebind_work_func(struct work_struct *w)
 
 	down_write(&vm->lock);
 
-	if (xe_vm_is_closed_or_banned(vm)) {
+	if (xe_vm_is_closed_or_banned(vm) || xe_device_io_blocked(vm->xe)) {
 		up_write(&vm->lock);
 		trace_xe_vm_rebind_worker_exit(vm);
 		return;
@@ -622,6 +622,9 @@ static void preempt_rebind_work_func(struct work_struct *w)
 			goto out_unlock_outer;
 		}
 	}
+
+	if (xe_device_io_blocked(vm->xe))
+		goto out_unlock;
 
 	err = alloc_preempt_fences(vm, &preempt_fences, &fence_count);
 	if (err)
@@ -1956,10 +1959,7 @@ err_no_resv:
 static void xe_vm_close(struct xe_vm *vm)
 {
 	struct xe_device *xe = vm->xe;
-	bool bound;
-	int idx;
-
-	bound = drm_dev_enter(&xe->drm, &idx);
+	struct xe_device_io io;
 
 	down_write(&vm->lock);
 	xe_vm_lock(vm, false);
@@ -1979,13 +1979,15 @@ static void xe_vm_close(struct xe_vm *vm)
 				      DMA_RESV_USAGE_BOOKKEEP,
 				      false, MAX_SCHEDULE_TIMEOUT);
 
-		if (bound) {
+		if (!xe_device_io_get(xe, &io)) {
 			for_each_tile(tile, xe, id)
 				if (vm->pt_root[id])
 					xe_pt_clear(xe, vm->pt_root[id]);
 
 			for_each_gt(gt, xe, id)
 				xe_tlb_inval_vm(&gt->tlb_inval, vm);
+
+			xe_device_io_put(&io);
 		}
 	}
 
@@ -1994,9 +1996,6 @@ static void xe_vm_close(struct xe_vm *vm)
 
 	xe_vm_unlock(vm);
 	up_write(&vm->lock);
-
-	if (bound)
-		drm_dev_exit(idx);
 }
 
 void xe_vm_close_and_put(struct xe_vm *vm)

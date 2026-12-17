@@ -1162,6 +1162,9 @@ static void xe_pci_remove(struct pci_dev *pdev)
 {
 	struct xe_device *xe = pdev_to_xe_device(pdev);
 
+	if (!xe_survivability_mode_is_boot_enabled(xe))
+		xe_wedge_stop(xe);
+
 	if (IS_SRIOV_PF(xe))
 		xe_pci_sriov_configure(pdev, 0);
 
@@ -1294,15 +1297,15 @@ static int __xe_pci_probe(struct pci_dev *pdev, const struct xe_device_desc *des
 
 	err = xe_probe_info(xe, &probed_info);
 	if (err)
-		return err;
+		goto err_stop_wedge;
 
 	err = xe_info_init(xe, &probed_info);
 	if (err)
-		return err;
+		goto err_stop_wedge;
 
 	err = xe_display_probe(xe);
 	if (err)
-		return err;
+		goto err_stop_wedge;
 
 	drm_dbg(&xe->drm, "%s %s %04x:%04x dgfx:%d gfx:%s (%d.%02d) media:%s (%d.%02d) display:%s dma_m_s:%d tc:%d gscfi:%d cscfi:%d",
 		desc->platform_name,
@@ -1330,17 +1333,22 @@ static int __xe_pci_probe(struct pci_dev *pdev, const struct xe_device_desc *des
 
 	err = xe_pm_probe(xe);
 	if (err)
-		return err;
+		goto err_stop_wedge;
 
 	err = xe_device_probe(xe);
 	if (err)
-		return err;
+		goto err_stop_wedge;
 
 	err = xe_pm_init(xe);
 	if (err)
 		goto err_driver_cleanup;
 
+	xe_wedge_start(xe);
 	return 0;
+
+err_stop_wedge:
+	xe_wedge_stop(xe);
+	return err;
 
 err_driver_cleanup:
 	xe_pci_remove(pdev);
@@ -1379,22 +1387,33 @@ static int __xe_pci_suspend(struct device *dev, bool hibernate)
 {
 	struct pci_dev *pdev = to_pci_dev(dev);
 	struct xe_device *xe = pdev_to_xe_device(pdev);
+	struct xe_device_io io;
 	int err;
 
 	if (xe_survivability_mode_is_boot_enabled(xe))
 		return -EBUSY;
 
-	err = xe_pm_suspend(xe, hibernate);
-	if (err)
+	err = xe_device_io_get(xe, &io);
+	if (!err) {
+		err = xe_pm_suspend(xe, hibernate);
+		xe_device_io_put(&io);
+		if (err)
+			return err;
+	} else if (err != -ECANCELED || !xe_wedged_permanent(xe)) {
 		return err;
+	}
 
 	/*
-	 * Enabling D3Cold is needed for S2Idle/S0ix.
-	 * It is save to allow here since xe_pm_suspend has evicted
-	 * the local memory and the direct complete optimization is disabled.
+	 * A permanent wedge stops submission and revokes VRAM mappings.
+	 * GPU eviction is no longer possible. Treat VRAM as lost across
+	 * D3cold and finish isolation before cutting power.
 	 */
+	xe_wedge_suspend(xe);
+
 	d3cold_toggle(pdev, D3COLD_ENABLE);
 
+	/* Resume enables bus mastering only after entering the device I/O gate. */
+	pci_clear_master(pdev);
 	pci_save_state(pdev);
 	pci_disable_device(pdev);
 	pci_set_power_state(pdev, PCI_D3cold);
@@ -1415,6 +1434,8 @@ static int xe_pci_freeze(struct device *dev)
 static int xe_pci_resume(struct device *dev)
 {
 	struct pci_dev *pdev = to_pci_dev(dev);
+	struct xe_device *xe = pdev_to_xe_device(pdev);
+	struct xe_device_io io;
 	int err;
 
 	/* Give back the D3Cold decision to the runtime P M*/
@@ -1422,21 +1443,43 @@ static int xe_pci_resume(struct device *dev)
 
 	err = pci_set_power_state(pdev, PCI_D0);
 	if (err)
-		return err;
+		goto err_pci;
 
 	pci_restore_state(pdev);
 
 	err = pci_enable_device(pdev);
 	if (err)
-		return err;
+		goto err_pci;
 
-	pci_set_master(pdev);
+	err = xe_device_io_get(xe, &io);
+	if (!err) {
+		if (!xe_wedged_permanent(xe)) {
+			pci_set_master(pdev);
+			err = xe_pm_resume(xe);
+		}
+		xe_device_io_put(&io);
+	} else {
+		pci_clear_master(pdev);
+		if (err == -ECANCELED && xe_wedged_permanent(xe))
+			err = 0;
+	}
 
-	err = xe_pm_resume(pdev_to_xe_device(pdev));
-	if (err)
-		return err;
+	/* Release isolation if we skipped GT restart or failed before it. */
+	xe_wedge_resume(xe, XE_WEDGE_PM_PCI_ONLY, 0);
+	if (xe_wedged_permanent(xe)) {
+		xe_wedge_wait(xe);
+		pci_clear_master(pdev);
+	}
 
-	return 0;
+	return err;
+
+err_pci:
+	/* A deferred wedge must detach the suspended MEI child before we return. */
+	xe_wedge_resume(xe, XE_WEDGE_PM_SUSPENDED, 0);
+	if (xe_wedged_permanent(xe))
+		xe_wedge_wait(xe);
+
+	return err;
 }
 
 static void xe_pci_runtime_disable_pme(struct device *dev, bool pme_enabled)

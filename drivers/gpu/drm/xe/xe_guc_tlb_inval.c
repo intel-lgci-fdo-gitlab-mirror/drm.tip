@@ -44,7 +44,7 @@ static int send_tlb_inval(struct xe_guc *guc, const u32 *action, int len)
 	 * with all TLBs invalid before the CT is enabled again, so there is
 	 * nothing left to invalidate. Report it as cancelled, like a stopped CT.
 	 */
-	if (ret == -ENODEV)
+	if (ret == -ENODEV || ret == -ENOTRECOVERABLE)
 		return -ECANCELED;
 
 	return ret;
@@ -90,20 +90,30 @@ static int send_tlb_inval_ggtt(struct xe_tlb_inval *tlb_inval, u32 seqno)
 		return send_tlb_inval(guc, action, ARRAY_SIZE(action));
 	} else if (xe_device_uc_enabled(xe) && !xe_wedged(xe)) {
 		struct xe_mmio *mmio = &gt->mmio;
+		struct xe_device_io io;
 
 		if (IS_SRIOV_VF(xe))
 			return -ECANCELED;
 
-		CLASS(xe_force_wake, fw_ref)(gt_to_fw(gt), XE_FW_GT);
-		if (xe->info.platform == XE_PVC || GRAPHICS_VER(xe) >= 20) {
-			xe_mmio_write32(mmio, PVC_GUC_TLB_INV_DESC1,
-					PVC_GUC_TLB_INV_DESC1_INVALIDATE);
-			xe_mmio_write32(mmio, PVC_GUC_TLB_INV_DESC0,
-					PVC_GUC_TLB_INV_DESC0_VALID);
-		} else {
-			xe_mmio_write32(mmio, GUC_TLB_INV_CR,
-					GUC_TLB_INV_CR_INVALIDATE);
+		if (xe_device_io_get(xe, &io))
+			return -ECANCELED;
+
+		xe_with_force_wake(fw_ref, gt_to_fw(gt), XE_FW_GT) {
+			if (!fw_ref.domains)
+				break;
+
+			if (xe->info.platform == XE_PVC || GRAPHICS_VER(xe) >= 20) {
+				xe_mmio_write32(mmio, PVC_GUC_TLB_INV_DESC1,
+						PVC_GUC_TLB_INV_DESC1_INVALIDATE);
+				xe_mmio_write32(mmio, PVC_GUC_TLB_INV_DESC0,
+						PVC_GUC_TLB_INV_DESC0_VALID);
+			} else {
+				xe_mmio_write32(mmio, GUC_TLB_INV_CR,
+						GUC_TLB_INV_CR_INVALIDATE);
+			}
 		}
+
+		xe_device_io_put(&io);
 	}
 
 	return -ECANCELED;

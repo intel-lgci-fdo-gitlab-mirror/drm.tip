@@ -8,6 +8,7 @@
 
 #include <linux/acpi.h>
 
+#include <drm/drm_atomic_helper.h>
 #include <drm/drm_drv.h>
 #include <drm/drm_managed.h>
 #include <drm/intel/display_member.h>
@@ -36,6 +37,7 @@
 #include "xe_module.h"
 #include "xe_panic.h"
 #include "xe_stolen.h"
+#include "xe_wedge.h"
 
 /* Ensure drm and display members are placed properly. */
 INTEL_DISPLAY_MEMBER_STATIC_ASSERT(struct xe_device, drm, display);
@@ -139,41 +141,71 @@ void xe_display_register(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
+	if (!xe->info.probe_display || xe->display_state != XE_DISPLAY_UNREGISTERED)
 		return;
+
+	/* Probe owns display power until it enables the isolation worker. */
+	if (xe_wedged_permanent(xe)) {
+		drm_atomic_helper_shutdown(&xe->drm);
+		return;
+	}
 
 	intel_display_driver_register(display);
 	intel_display_driver_runtime_pm_enable(display);
+	xe->display_state = XE_DISPLAY_ACTIVE;
+}
+
+static void display_power_resume_early(struct xe_device *xe)
+{
+	if (!xe->display_pm_suspended_late)
+		return;
+
+	intel_display_driver_mmio_resume_early(xe->display);
+	intel_display_driver_pm_resume_early(xe->display);
+	xe->display_pm_suspended_late = false;
 }
 
 void xe_display_unregister(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
+	if (xe->display_state == XE_DISPLAY_UNREGISTERED)
 		return;
 
-	intel_display_driver_runtime_pm_disable(display);
+	if (xe->display_state == XE_DISPLAY_SUSPENDED ||
+	    xe->display_state == XE_DISPLAY_D3COLD) {
+		/* Both paths hold POWER_DOMAIN_INIT after early resume. */
+		display_power_resume_early(xe);
+		if (xe->display_state == XE_DISPLAY_SUSPENDED)
+			intel_display_driver_discard_suspend_state(display);
+	} else if (xe->display_state == XE_DISPLAY_ACTIVE) {
+		intel_display_driver_runtime_pm_disable(display);
+	}
+
 	intel_display_driver_unregister(display);
+
+	xe->display_state = XE_DISPLAY_UNREGISTERED;
 }
 
 void xe_display_shutdown(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
+	if (xe->display_state != XE_DISPLAY_ACTIVE)
 		return;
 
 	intel_display_driver_shutdown(display);
 
 	intel_opregion_suspend(display, PCI_D3cold);
+
+	xe->display_state = XE_DISPLAY_SHUTDOWN;
 }
 
 void xe_display_shutdown_late(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
+	if (xe->display_state != XE_DISPLAY_SHUTDOWN)
 		return;
 
 	intel_display_driver_shutdown_late(display);
@@ -254,42 +286,48 @@ void xe_display_pm_suspend(struct xe_device *xe)
 	struct intel_display *display = xe->display;
 	bool s2idle = suspend_to_idle();
 
-	if (!xe->info.probe_display)
+	if (xe->display_state != XE_DISPLAY_ACTIVE)
 		return;
 
 	intel_display_driver_pm_suspend(display);
 
 	intel_opregion_suspend(display, s2idle ? PCI_D1 : PCI_D3cold);
+
+	xe->display_state = XE_DISPLAY_SUSPENDED;
+}
+
+static void display_power_suspend_late(struct xe_device *xe)
+{
+	if (xe->display_pm_suspended_late)
+		return;
+
+	intel_display_driver_pm_suspend_late(xe->display, suspend_to_idle());
+	intel_display_driver_mmio_suspend_late(xe->display);
+	xe->display_pm_suspended_late = true;
 }
 
 void xe_display_pm_suspend_late(struct xe_device *xe)
 {
-	struct intel_display *display = xe->display;
-	bool s2idle = suspend_to_idle();
-
-	if (!xe->info.probe_display)
-		return;
-
-	intel_display_driver_pm_suspend_late(display, s2idle);
-	intel_display_driver_mmio_suspend_late(display);
+	if (xe->display_state == XE_DISPLAY_SUSPENDED)
+		display_power_suspend_late(xe);
 }
 
 void xe_display_pm_resume_early(struct xe_device *xe)
 {
-	struct intel_display *display = xe->display;
+	struct xe_device_io io;
 
-	if (!xe->info.probe_display)
+	if (!xe->info.probe_display || xe_device_io_get(xe, &io))
 		return;
 
-	intel_display_driver_mmio_resume_early(display);
-	intel_display_driver_pm_resume_early(display);
+	display_power_resume_early(xe);
+	xe_device_io_put(&io);
 }
 
 void xe_display_pm_resume(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
+	if (xe->display_state != XE_DISPLAY_SUSPENDED)
 		return;
 
 	intel_dmc_resume(display);
@@ -300,6 +338,8 @@ void xe_display_pm_resume(struct xe_device *xe)
 	intel_display_driver_init_hw(display);
 
 	intel_display_driver_pm_resume(display);
+
+	xe->display_state = XE_DISPLAY_ACTIVE;
 }
 
 static void xe_display_enable_d3cold(struct xe_device *xe)
@@ -314,6 +354,7 @@ static void xe_display_enable_d3cold(struct xe_device *xe)
 	 * properly.
 	 */
 	intel_display_driver_runtime_pm_disable(display);
+	xe->display_state = XE_DISPLAY_D3COLD;
 
 	intel_display_flush_cleanup_work(display);
 
@@ -347,6 +388,7 @@ static void xe_display_disable_d3cold(struct xe_device *xe)
 	intel_opregion_resume(display);
 
 	intel_display_driver_runtime_pm_enable(display);
+	xe->display_state = XE_DISPLAY_ACTIVE;
 }
 
 /* before irq suspend */
@@ -354,7 +396,7 @@ void xe_display_pm_runtime_suspend(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
+	if (xe->display_state != XE_DISPLAY_ACTIVE)
 		return;
 
 	if (xe->d3cold.allowed) {
@@ -370,18 +412,18 @@ void xe_display_pm_runtime_suspend_late(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
-		return;
-
-	if (xe->d3cold.allowed) {
-		xe_display_pm_suspend_late(xe);
+	if (xe->display_state == XE_DISPLAY_D3COLD) {
+		/* Runtime D3cold skips the system suspend path. */
+		display_power_suspend_late(xe);
 		/* Ensure the wakelock release work gets flushed */
 		intel_dmc_wl_flush_release_work(display);
 		return;
 	}
 
-	intel_display_driver_pm_runtime_suspend_late(display);
-	intel_display_driver_mmio_suspend_late(display);
+	if (xe->display_state == XE_DISPLAY_ACTIVE && !xe->d3cold.allowed) {
+		intel_display_driver_pm_runtime_suspend_late(display);
+		intel_display_driver_mmio_suspend_late(display);
+	}
 }
 
 /* before irq resume */
@@ -389,10 +431,7 @@ void xe_display_pm_runtime_resume_early(struct xe_device *xe)
 {
 	struct intel_display *display = xe->display;
 
-	if (!xe->info.probe_display)
-		return;
-
-	if (xe->d3cold.allowed)
+	if (xe->display_state != XE_DISPLAY_ACTIVE || xe->d3cold.allowed)
 		return;
 
 	intel_display_driver_mmio_resume_early(display);
@@ -402,17 +441,17 @@ void xe_display_pm_runtime_resume_early(struct xe_device *xe)
 /* after irq resume */
 void xe_display_pm_runtime_resume(struct xe_device *xe)
 {
-	struct intel_display *display = xe->display;
+	struct xe_device_io io;
 
-	if (!xe->info.probe_display)
+	if (!xe->info.probe_display || xe_device_io_get(xe, &io))
 		return;
 
-	if (xe->d3cold.allowed) {
+	if (xe->display_state == XE_DISPLAY_D3COLD)
 		xe_display_disable_d3cold(xe);
-		return;
-	}
+	else if (xe->display_state == XE_DISPLAY_ACTIVE && !xe->d3cold.allowed)
+		intel_display_driver_pm_runtime_resume(xe->display);
 
-	intel_display_driver_pm_runtime_resume(display);
+	xe_device_io_put(&io);
 }
 
 

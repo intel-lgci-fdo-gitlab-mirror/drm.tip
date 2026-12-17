@@ -3,11 +3,15 @@
  * Copyright © 2026 Intel Corporation
  */
 
+#include <linux/fs.h>
+#include <linux/mm.h>
 #include <linux/pci.h>
 
 #include <generated/xe_device_wa_oob.h>
 
+#include "xe_bo.h"
 #include "xe_device.h"
+#include "xe_force_wake.h"
 #include "xe_gt.h"
 #include "xe_hw_error.h"
 #include "xe_log.h"
@@ -67,39 +71,42 @@
  * - Display
  */
 
-static void prepare_device_for_reset(struct pci_dev *pdev)
+static pci_ers_result_t prepare_device_for_reset(struct pci_dev *pdev)
 {
 	struct xe_device *xe = pdev_to_xe_device(pdev);
 	struct xe_gt *gt;
 	u8 id;
 
-	/* Wedge the device to prevent userspace access but do not send the uevent. */
+	/* Claim the retiring device before closing down its GTs. */
+	if (atomic_cmpxchg(&xe->wedged.state, XE_WEDGE_ACTIVE, XE_WEDGE_AER))
+		return PCI_ERS_RESULT_DISCONNECT;
+
 	xe_wedge_get(xe);
 
 	xe_device_set_in_reset(xe);
+	wake_up_all(&xe->ufence_wq);
 
 	for_each_gt(gt, xe, id) {
 		xe_gt_wedge_declare(gt);
 		flush_work(&gt->wedge.worker);
 	}
 
+	xe_device_io_drain(xe);
+	for_each_initialized_gt(gt, xe, id)
+		xe_force_wake_stop(gt_to_fw(gt));
+	xe_bo_revoke_vram_mmaps(xe);
 	pci_disable_device(pdev);
+
+	return PCI_ERS_RESULT_NEED_RESET;
 }
 
 static pci_ers_result_t ras_action_to_pci_result(struct pci_dev *pdev, u8 action)
 {
-	struct xe_device *xe = xe_any_to_xe(pdev);
-
 	switch (action) {
 	case XE_RAS_RECOVERY_ACTION_RECOVERED:
 		return PCI_ERS_RESULT_RECOVERED;
 	case XE_RAS_RECOVERY_ACTION_RESET:
-		/* We should not be doing such ugly hacks, reuse FLR callbacks and drop this. */
-		if (atomic_xchg(&xe->wedged.perm, 1))
-			return PCI_ERS_RESULT_DISCONNECT;
-
-		prepare_device_for_reset(pdev);
-		return PCI_ERS_RESULT_NEED_RESET;
+		return prepare_device_for_reset(pdev);
 	case XE_RAS_RECOVERY_ACTION_DISCONNECT:
 		return PCI_ERS_RESULT_DISCONNECT;
 	default:
@@ -159,12 +166,7 @@ static pci_ers_result_t xe_pci_error_detected(struct pci_dev *pdev, pci_channel_
 	case pci_channel_io_normal:
 		return PCI_ERS_RESULT_CAN_RECOVER;
 	case pci_channel_io_frozen:
-		/* We should not be doing such ugly hacks, reuse FLR callbacks and drop this. */
-		if (atomic_xchg(&xe->wedged.perm, 1))
-			return PCI_ERS_RESULT_DISCONNECT;
-
-		prepare_device_for_reset(pdev);
-		return PCI_ERS_RESULT_NEED_RESET;
+		return prepare_device_for_reset(pdev);
 	default:
 		xe_info(xe, "PCI error: unknown state %d\n", state);
 		return PCI_ERS_RESULT_DISCONNECT;
@@ -282,6 +284,7 @@ static void xe_pci_reset_prepare(struct pci_dev *pdev)
 static void xe_pci_reset_done(struct pci_dev *pdev)
 {
 	struct xe_device *xe = pdev_to_xe_device(pdev);
+	struct address_space *mapping;
 	int err;
 
 	err = xe_survivability_mode_is_boot_enabled(xe);
@@ -311,8 +314,15 @@ static void xe_pci_reset_done(struct pci_dev *pdev)
 		goto out;
 	}
 
-	/* Unwedge to allow userspace access */
+	/*
+	 * Faults during FLR can install dummy PTEs after the suspend unmap.
+	 * Exclude those faults until the temporary wedge is lifted.
+	 */
+	mapping = xe->drm.anon_inode->i_mapping;
+	filemap_invalidate_lock(mapping);
+	unmap_mapping_range(mapping, 0, 0, 1);
 	xe_wedge_put(xe);
+	filemap_invalidate_unlock(mapping);
 	xe_info(xe, "PCI reset: done\n");
 
 	return;

@@ -48,7 +48,7 @@ static struct xe_ggtt *ggtt_test_create(struct kunit *test, u64 full_size,
 
 static void ggtt_test_remove_node(void *data)
 {
-	ggtt_node_remove(data);
+	__ggtt_node_remove(data, false);
 }
 
 /*

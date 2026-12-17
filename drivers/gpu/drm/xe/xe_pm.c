@@ -385,13 +385,16 @@ static int xe_pm_notifier_callback(struct notifier_block *nb,
 	case PM_SUSPEND_PREPARE:
 	{
 		struct xe_validation_ctx ctx;
+		struct xe_device_io io;
 
 		reinit_completion(&xe->pm_block);
-		if (!xe_pm_needs_bo_evict(xe, action == PM_HIBERNATION_PREPARE))
+		if (!xe_pm_needs_bo_evict(xe, action == PM_HIBERNATION_PREPARE) ||
+		    xe_device_io_get(xe, &io))
 			break;
 
 		xe_pm_block_begin_signalling();
 		xe_pm_runtime_get(xe);
+		xe->pm_notifier_active = true;
 		(void)xe_validation_ctx_init(&ctx, &xe->val, NULL,
 					     (struct xe_val_flags) {.exclusive = true});
 		err = xe_bo_evict_all_user(xe);
@@ -408,14 +411,16 @@ static int xe_pm_notifier_callback(struct notifier_block *nb,
 		 * allocations.
 		 */
 		xe_pm_block_end_signalling();
+		xe_device_io_put(&io);
 		break;
 	}
 	case PM_POST_HIBERNATION:
 	case PM_POST_SUSPEND:
 		complete_all(&xe->pm_block);
 		xe_pm_wake_rebind_workers(xe);
-		if (!xe_pm_needs_bo_evict(xe, action == PM_POST_HIBERNATION))
+		if (!xe->pm_notifier_active)
 			break;
+		xe->pm_notifier_active = false;
 
 		xe_bo_notifier_unprepare_all_pinned(xe);
 		xe_pm_runtime_put(xe);
@@ -531,7 +536,6 @@ bool xe_pm_runtime_suspended(struct xe_device *xe)
  */
 int xe_pm_runtime_suspend(struct xe_device *xe)
 {
-	struct xe_bo *bo, *on;
 	struct xe_gt *gt;
 	u8 id;
 	int err = 0;
@@ -569,15 +573,7 @@ int xe_pm_runtime_suspend(struct xe_device *xe)
 
 	xe_hwmon_suspend(xe, true);
 
-	/*
-	 * Applying lock for entire list op as xe_ttm_bo_destroy and xe_bo_move_notify
-	 * also checks and deletes bo entry from user fault list.
-	 */
-	mutex_lock(&xe->mem_access.vram_userfault.lock);
-	list_for_each_entry_safe(bo, on,
-				 &xe->mem_access.vram_userfault.list, vram_userfault_link)
-		xe_bo_runtime_pm_release_mmap_offset(bo);
-	mutex_unlock(&xe->mem_access.vram_userfault.lock);
+	xe_bo_revoke_vram_mmaps(xe);
 
 	xe_display_pm_runtime_suspend(xe);
 
@@ -668,7 +664,9 @@ int xe_pm_runtime_resume(struct xe_device *xe)
 
 	xe_display_pm_runtime_resume_early(xe);
 
-	xe_irq_resume(xe);
+	err = xe_irq_resume(xe);
+	if (err)
+		goto out;
 
 	for_each_gt(gt, xe, id) {
 		err = xe->d3cold.allowed ? xe_gt_resume(gt) : xe_gt_runtime_resume(gt);

@@ -517,6 +517,10 @@ static bool xe_pagefault_queue_pop(struct xe_pagefault_queue *pf_queue,
 
 	guard(spinlock_irq)(&pf_queue->lock);
 
+	/* AER and permanent wedge retire this queue. FLR keeps it live. */
+	if (xe_device_io_blocked(xe) || drm_dev_is_unplugged(&xe->drm))
+		return false;
+
 	for (*pf = NULL; !*pf;) {
 		if (xe_pagefault_queue_empty(pf_queue))
 			return false;
@@ -665,6 +669,23 @@ static void xe_pagefault_save_to_vm(struct xe_device *xe, struct xe_pagefault *p
 	xe_vm_put(vm);
 }
 
+static void xe_pagefault_drop_chain(struct xe_pagefault_work *pf_work,
+				    struct xe_pagefault *pf)
+{
+	struct xe_pagefault_queue *pf_queue = &pf_work->xe->usm.pf_queue;
+
+	guard(spinlock_irq)(&pf_queue->lock);
+
+	xe_pagefault_cache_invalidate(pf_queue, pf_work);
+	while (pf) {
+		struct xe_pagefault *next = pf->consumer.next;
+
+		pf->consumer.next = NULL;
+		pf->consumer.alloc_state = XE_PAGEFAULT_ALLOC_STATE_FREE;
+		pf = next;
+	}
+}
+
 static void xe_pagefault_queue_work(struct work_struct *w)
 {
 	struct xe_pagefault_work *pf_work =
@@ -676,6 +697,9 @@ static void xe_pagefault_queue_work(struct work_struct *w)
 	unsigned long threshold;
 	u64 cache_start = XE_PAGEFAULT_CACHE_START_INVALID, cache_end = 0;
 	u32 cache_asid = 0;
+
+	if (xe_device_io_blocked(xe) || drm_dev_is_unplugged(&xe->drm))
+		return;
 
 	/*
 	 * A live VM holds a PM reference, but a torn-down VM does not.
@@ -702,6 +726,10 @@ static void xe_pagefault_queue_work(struct work_struct *w)
 		}
 
 		err = xe_pagefault_service(pf);
+		if (xe_device_io_blocked(xe) || drm_dev_is_unplugged(&xe->drm)) {
+			xe_pagefault_drop_chain(pf_work, pf);
+			break;
+		}
 
 		if (err) {
 			if (!(pf->consumer.access_type & XE_PAGEFAULT_ACCESS_PREFETCH)) {
@@ -950,6 +978,9 @@ int xe_pagefault_handler(struct xe_device *xe, struct xe_pagefault *pf)
 	bool empty;
 
 	guard(spinlock_irqsave)(&pf_queue->lock);
+
+	if (xe_device_io_blocked(xe))
+		return 0;
 
 	empty = xe_pagefault_queue_empty(pf_queue);
 	lpf = xe_pagefault_queue_add(pf_queue, pf);

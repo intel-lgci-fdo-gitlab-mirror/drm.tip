@@ -12,6 +12,7 @@
 #include <drm/ttm/ttm_bo.h>
 
 #include "xe_bo.h"
+#include "xe_device.h"
 #include "xe_exec_queue_types.h"
 #include "xe_gt_stats.h"
 #include "xe_log.h"
@@ -460,7 +461,8 @@ static void xe_svm_garbage_collector_work_func(struct work_struct *w)
 					svm.garbage_collector.work);
 
 	guard(rwsem_read)(&vm->lock);
-	xe_svm_garbage_collector(vm);
+	if (!xe_device_io_blocked(vm->xe))
+		xe_svm_garbage_collector(vm);
 }
 
 #if IS_ENABLED(CONFIG_DRM_XE_PAGEMAP)
@@ -595,12 +597,13 @@ static int xe_svm_copy(struct page **pages,
 {
 	struct xe_vram_region *vr = NULL;
 	struct xe_gt *gt = NULL;
-	struct xe_device *xe;
+	struct xe_device *xe = NULL;
 	struct dma_fence *fence = NULL;
 	unsigned long i;
 #define XE_VRAM_ADDR_INVALID	~0x0ull
 	u64 vram_addr = XE_VRAM_ADDR_INVALID;
 	int err = 0, pos = 0;
+	struct xe_device_io io;
 	bool sram = dir == XE_SVM_COPY_TO_SRAM;
 	ktime_t start = xe_gt_stats_ktime_get();
 
@@ -629,8 +632,13 @@ static int xe_svm_copy(struct page **pages,
 
 		if (!vr && spage) {
 			vr = xe_page_to_vr(spage);
-			gt = xe_migrate_exec_queue(vr->migrate)->gt;
 			xe = vr->xe;
+
+			err = xe_device_io_get(xe, &io);
+			if (err)
+				goto err_out;
+
+			gt = xe_migrate_exec_queue(vr->migrate)->gt;
 		}
 		XE_WARN_ON(spage && xe_page_to_vr(spage) != vr);
 
@@ -743,12 +751,25 @@ static int xe_svm_copy(struct page **pages,
 	}
 
 err_out:
-	/* Wait for all copies to complete */
+	/* Only the GT statistics need to remain live across the wait. */
+	if (gt) {
+		drm_dev_get(&xe->drm);
+		xe_device_io_put(&io);
+	}
+
+	/* DRM unmaps the DMA addresses as soon as this callback returns. */
 	if (fence) {
+		int status;
+
 		dma_fence_wait(fence, false);
+		status = dma_fence_get_status(fence);
+		if (!err && status < 0)
+			err = status;
 		dma_fence_put(fence);
 	}
-	if (pre_migrate_fence)
+
+	/* A peer can still supply a dependency for its destination BO. */
+	if (!err && pre_migrate_fence)
 		dma_fence_wait(pre_migrate_fence, false);
 
 	/*
@@ -756,8 +777,10 @@ err_out:
 	 * compute always uses the primary GT so accumulate stats on the likely
 	 * GT of the fault.
 	 */
-	if (gt)
+	if (gt) {
 		xe_svm_copy_us_stats_incr(gt, dir, npages, start);
+		drm_dev_put(&xe->drm);
+	}
 
 	return err;
 #undef XE_MIGRATE_CHUNK_SIZE
@@ -1125,6 +1148,8 @@ static int xe_drm_pagemap_populate_mm(struct drm_pagemap *dpagemap,
 	struct xe_bo *bo;
 	int err = 0, idx;
 
+	if (xe_device_io_blocked(xe))
+		return -ECANCELED;
 	if (!drm_dev_enter(&xe->drm, &idx))
 		return -ENODEV;
 

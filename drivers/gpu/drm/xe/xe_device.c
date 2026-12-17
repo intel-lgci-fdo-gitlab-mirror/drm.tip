@@ -238,13 +238,18 @@ static const struct drm_ioctl_desc xe_ioctls[] = {
 			  DRM_RENDER_ALLOW),
 };
 
+void xe_device_io_drain(struct xe_device *xe)
+{
+	synchronize_srcu(&xe->io_srcu);
+}
+
 static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 {
 	struct drm_file *file_priv = file->private_data;
 	struct xe_device *xe = to_xe_device(file_priv->minor->dev);
 	long ret;
 
-	if (xe_wedged(xe))
+	if (xe_wedged(xe) || xe_device_io_blocked(xe))
 		return -ECANCELED;
 
 	ACQUIRE(xe_pm_runtime_ioctl, pm)(xe);
@@ -262,7 +267,7 @@ static long xe_drm_compat_ioctl(struct file *file, unsigned int cmd, unsigned lo
 	struct xe_device *xe = to_xe_device(file_priv->minor->dev);
 	long ret;
 
-	if (xe_wedged(xe))
+	if (xe_wedged(xe) || xe_device_io_blocked(xe))
 		return -ECANCELED;
 
 	ACQUIRE(xe_pm_runtime_ioctl, pm)(xe);
@@ -463,6 +468,11 @@ static void xe_device_parse_modparam(struct xe_device *xe)
 		xe->info.num_pf_work = XE_PAGEFAULT_WORK_MAX;
 }
 
+static void xe_device_io_fini(struct drm_device *drm, void *arg)
+{
+	cleanup_srcu_struct(&to_xe_device(drm)->io_srcu);
+}
+
 /**
  * xe_device_init_early() - Initialize a new &xe_device instance
  * @xe: the &xe_device to initialize
@@ -472,6 +482,15 @@ static void xe_device_parse_modparam(struct xe_device *xe)
 int xe_device_init_early(struct xe_device *xe)
 {
 	int err;
+
+	/* Keep the I/O domain alive through workqueue and TTM teardown. */
+	err = init_srcu_struct(&xe->io_srcu);
+	if (err)
+		return err;
+
+	err = drmm_add_action_or_reset(&xe->drm, xe_device_io_fini, NULL);
+	if (err)
+		return err;
 
 	err = ttm_device_init(&xe->ttm, &xe_ttm_funcs, xe->drm.dev,
 			      xe->drm.anon_inode->i_mapping,
@@ -1139,6 +1158,7 @@ err_unregister_vsec:
 	xe_vsec_remove(xe);
 err_unregister_drm:
 	drm_dev_unplug(&xe->drm);
+	wake_up_all(&xe->ufence_wq);
 	xe_device_force_wake_stop(xe);
 
 	return err;
@@ -1152,6 +1172,7 @@ void xe_device_remove(struct xe_device *xe)
 	xe_vsec_remove(xe);
 
 	drm_dev_unplug(&xe->drm);
+	wake_up_all(&xe->ufence_wq);
 	xe_device_force_wake_stop(xe);
 
 	xe_bo_pci_dev_remove_all(xe);
@@ -1163,6 +1184,9 @@ void xe_device_shutdown(struct xe_device *xe)
 	u8 id;
 
 	drm_dbg(&xe->drm, "Shutting down device\n");
+
+	if (!xe_survivability_mode_is_boot_enabled(xe))
+		xe_wedge_stop(xe);
 
 	xe_hwmon_unregister(xe);
 
@@ -1495,6 +1519,7 @@ err_display:
  */
 int xe_device_resume(struct xe_device *xe, bool flr)
 {
+	unsigned long resumed_gt_mask = 0;
 	struct xe_tile *tile;
 	struct xe_gt *gt;
 	u8 id;
@@ -1547,18 +1572,32 @@ int xe_device_resume(struct xe_device *xe, bool flr)
 
 	xe_sysctrl_pm_resume(xe);
 
-	xe_irq_resume(xe);
+	/* GT and display resume both require interrupts. */
+	err = xe_irq_resume(xe);
+	if (err)
+		return err;
 
 	for_each_gt(gt, xe, id) {
 		err = xe_gt_resume(gt);
 		if (err)
 			break;
+		resumed_gt_mask |= BIT(id);
 	}
 
 	if (flr) {
 		if (err)
 			return err;
 	} else {
+		/*
+		 * Release deferred recovery before late BO restore can wait
+		 * on a migration fence. Only reset GuCs on GTs that
+		 * completed resume.
+		 */
+		xe_wedge_resume(xe, err ? XE_WEDGE_PM_PCI_ONLY : XE_WEDGE_PM_ACTIVE,
+				resumed_gt_mask);
+		if (xe_wedged_permanent(xe))
+			return err ?: -ECANCELED;
+
 		/*
 		 * Try to bring up display before bailing from GT resume failure,
 		 * so we don't leave the user clueless with a blank screen.

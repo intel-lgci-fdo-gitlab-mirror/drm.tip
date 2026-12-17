@@ -6,7 +6,9 @@
 #ifndef _XE_DEVICE_TYPES_H_
 #define _XE_DEVICE_TYPES_H_
 
+#include <linux/mutex.h>
 #include <linux/pci.h>
+#include <linux/srcu.h>
 #include <linux/workqueue.h>
 
 #include <drm/drm_device.h>
@@ -99,6 +101,16 @@ struct xe_device {
 #if IS_ENABLED(CONFIG_DRM_XE_DISPLAY)
 	/** @display: display device data, must be placed after drm device member */
 	struct intel_display *display;
+	/** @display_state: Registration and power state of the display. */
+	enum {
+		XE_DISPLAY_UNREGISTERED,
+		XE_DISPLAY_ACTIVE,
+		XE_DISPLAY_SUSPENDED,
+		XE_DISPLAY_D3COLD,
+		XE_DISPLAY_SHUTDOWN,
+	} display_state;
+	/** @display_pm_suspended_late: Display power domains need early resume. */
+	bool display_pm_suspended_late;
 #endif
 
 	/** @devcoredump: device coredump */
@@ -278,6 +290,9 @@ struct xe_device {
 		/** @irq.lock: lock for processing irq's on this device */
 		spinlock_t lock;
 
+		/** @irq.state_lock: Protects suspend and resume IRQ state updates */
+		struct mutex state_lock;
+
 		/** @irq.enabled: interrupts enabled on this device */
 		atomic_t enabled;
 
@@ -375,6 +390,9 @@ struct xe_device {
 			struct list_head external;
 		} late;
 	} pinned;
+
+	/** @io_srcu: I/O readers drained by AER and permanent wedge isolation. */
+	struct srcu_struct io_srcu;
 
 	/** @ufence_wq: user fence wait queue */
 	wait_queue_head_t ufence_wq;
@@ -492,6 +510,8 @@ struct xe_device {
 
 	/** @pm_notifier: Our PM notifier to perform actions in response to various PM events. */
 	struct notifier_block pm_notifier;
+	/** @pm_notifier_active: PM notifier prepare work was performed */
+	bool pm_notifier_active;
 	/** @pm_block: Completion to block validating tasks on suspend / hibernate prepare */
 	struct completion pm_block;
 	/** @rebind_resume_list: List of wq items to kick on resume. */

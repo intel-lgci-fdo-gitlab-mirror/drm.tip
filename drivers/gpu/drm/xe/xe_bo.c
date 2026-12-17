@@ -6,6 +6,7 @@
 #include "xe_bo.h"
 
 #include <linux/dma-buf.h>
+#include <linux/fs.h>
 #include <linux/nodemask.h>
 #include <linux/nospec.h>
 
@@ -2030,6 +2031,7 @@ static int xe_ttm_access_memory(struct ttm_buffer_object *ttm_bo,
 {
 	struct xe_bo *bo = ttm_to_xe_bo(ttm_bo);
 	struct xe_device *xe = ttm_to_xe_device(ttm_bo->bdev);
+	struct xe_device_io io;
 	struct iosys_map vmap;
 	struct xe_res_cursor cursor;
 	struct xe_vram_region *vram;
@@ -2041,6 +2043,10 @@ static int xe_ttm_access_memory(struct ttm_buffer_object *ttm_bo,
 
 	if (!mem_type_is_vram(ttm_bo->resource->mem_type))
 		return -EIO;
+
+	err = xe_device_io_get(xe, &io);
+	if (err)
+		return err == -ECANCELED && xe_wedged_permanent(xe) ? -EIO : err;
 
 	if (!xe_bo_is_visible_vram(bo) || len >= SZ_16K) {
 		struct xe_migrate *migrate =
@@ -2074,6 +2080,7 @@ static int xe_ttm_access_memory(struct ttm_buffer_object *ttm_bo,
 	} while (bytes_left);
 
 out:
+	xe_device_io_put(&io);
 	return err ?: len;
 }
 
@@ -2127,6 +2134,9 @@ static void xe_ttm_bo_destroy(struct ttm_buffer_object *ttm_bo)
 	if (!list_empty(&bo->vram_userfault_link))
 		list_del(&bo->vram_userfault_link);
 	mutex_unlock(&xe->mem_access.vram_userfault.lock);
+
+	if (bo->wedged_dummy_page)
+		__free_page(bo->wedged_dummy_page);
 
 	kfree(bo);
 }
@@ -2201,6 +2211,10 @@ static int xe_bo_fault_migrate(struct xe_bo *bo, struct ttm_operation_ctx *ctx,
 	struct ttm_buffer_object *tbo = &bo->ttm;
 	int err = 0;
 
+	/* The fault may have slept on the BO reservation. */
+	if (xe_wedged(xe_bo_device(bo)))
+		return -EAGAIN;
+
 	if (ttm_manager_type(tbo->bdev, tbo->resource->mem_type)->use_tt) {
 		err = xe_bo_wait_usage_kernel(bo, ctx);
 		if (!err)
@@ -2216,7 +2230,12 @@ static int xe_bo_fault_migrate(struct xe_bo *bo, struct ttm_operation_ctx *ctx,
 /* Call into TTM to populate PTEs, and register bo for PTE removal on runtime suspend. */
 static vm_fault_t __xe_bo_cpu_fault(struct vm_fault *vmf, struct xe_device *xe, struct xe_bo *bo)
 {
+	struct xe_device_io io;
 	vm_fault_t ret;
+
+	/* Retry through the dummy path if reset started during the wait. */
+	if (xe_wedged(xe) || xe_device_io_get(xe, &io))
+		return VM_FAULT_NOPAGE;
 
 	trace_xe_bo_cpu_fault(bo);
 
@@ -2237,6 +2256,7 @@ static vm_fault_t __xe_bo_cpu_fault(struct vm_fault *vmf, struct xe_device *xe, 
 		mutex_unlock(&xe->mem_access.vram_userfault.lock);
 	}
 
+	xe_device_io_put(&io);
 	return ret;
 }
 
@@ -2323,6 +2343,26 @@ out_pm:
 	return ret;
 }
 
+static vm_fault_t xe_bo_vm_dummy_page(struct vm_fault *vmf, struct xe_bo *bo)
+{
+	struct page *page = READ_ONCE(bo->wedged_dummy_page);
+
+	if (!page) {
+		struct page *new = alloc_page(GFP_KERNEL | __GFP_ZERO);
+
+		if (new && cmpxchg(&bo->wedged_dummy_page, NULL, new))
+			__free_page(new);
+
+		/* Another fault may have installed the page even if allocation failed. */
+		page = READ_ONCE(bo->wedged_dummy_page);
+		if (!page)
+			return VM_FAULT_OOM;
+	}
+
+	/* All offsets of this BO alias the same page until the PTEs are zapped. */
+	return vmf_insert_pfn(vmf->vma, vmf->address, page_to_pfn(page));
+}
+
 static vm_fault_t xe_bo_cpu_fault(struct vm_fault *vmf)
 {
 	struct ttm_buffer_object *tbo = vmf->vma->vm_private_data;
@@ -2337,8 +2377,21 @@ static vm_fault_t xe_bo_cpu_fault(struct vm_fault *vmf)
 	int err = 0;
 	int idx;
 
-	if (xe_wedged(xe) || !drm_dev_enter(&xe->drm, &idx))
-		return ttm_bo_vm_dummy_page(vmf, vmf->vma->vm_page_prot);
+	if (xe_wedged(xe)) {
+		struct address_space *mapping = ddev->anon_inode->i_mapping;
+
+		/* Serialize temporary dummy PTEs with xe_pci_reset_done(). */
+		filemap_invalidate_lock_shared(mapping);
+		if (xe_wedged(xe)) {
+			ret = xe_bo_vm_dummy_page(vmf, bo);
+			filemap_invalidate_unlock_shared(mapping);
+			return ret;
+		}
+		filemap_invalidate_unlock_shared(mapping);
+	}
+
+	if (!drm_dev_enter(&xe->drm, &idx))
+		return xe_bo_vm_dummy_page(vmf, bo);
 
 	ret = xe_bo_cpu_fault_fastpath(vmf, xe, bo, needs_rpm);
 	if (ret != VM_FAULT_RETRY)
@@ -2444,8 +2497,15 @@ static int xe_bo_vm_access(struct vm_area_struct *vma, unsigned long addr,
 	if (!drm_dev_enter(&xe->drm, &idx))
 		return -ENODEV;
 
-	scoped_guard(xe_pm_runtime, xe)
+	/* TTM may sleep on the BO reservation before xe_ttm_access_memory(). */
+	if (xe_device_io_blocked(xe)) {
+		ret = xe_wedged_permanent(xe) ? -EIO : -ECANCELED;
+	} else if (xe_pm_runtime_resume_and_get(xe)) {
 		ret = ttm_bo_vm_access(vma, addr, buf, len, write);
+		xe_pm_runtime_put(xe);
+	} else {
+		ret = -EIO;
+	}
 
 	drm_dev_exit(idx);
 	return ret;
@@ -2639,6 +2699,7 @@ struct xe_bo *xe_bo_init_locked(struct xe_device *xe, struct xe_bo *bo,
 			return bo;
 	}
 
+	bo->wedged_dummy_page = NULL;
 	bo->ccs_cleared = false;
 	bo->tile = tile;
 	bo->flags = flags;
@@ -4339,14 +4400,17 @@ int xe_bo_dumb_create(struct drm_file *file_priv,
 	return err;
 }
 
-void xe_bo_runtime_pm_release_mmap_offset(struct xe_bo *bo)
+void xe_bo_revoke_vram_mmaps(struct xe_device *xe)
 {
-	struct ttm_buffer_object *tbo = &bo->ttm;
-	struct ttm_device *bdev = tbo->bdev;
+	struct xe_bo *bo, *next;
 
-	drm_vma_node_unmap(&tbo->base.vma_node, bdev->dev_mapping);
-
-	list_del_init(&bo->vram_userfault_link);
+	/* BO moves and destruction remove entries under the same lock. */
+	guard(mutex)(&xe->mem_access.vram_userfault.lock);
+	list_for_each_entry_safe(bo, next, &xe->mem_access.vram_userfault.list,
+				 vram_userfault_link) {
+		drm_vma_node_unmap(&bo->ttm.base.vma_node, bo->ttm.bdev->dev_mapping);
+		list_del_init(&bo->vram_userfault_link);
+	}
 }
 
 #if IS_ENABLED(CONFIG_DEBUG_FS)

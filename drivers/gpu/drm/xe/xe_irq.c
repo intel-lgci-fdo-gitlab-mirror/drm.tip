@@ -26,6 +26,7 @@
 #include "xe_sriov.h"
 #include "xe_sysctrl.h"
 #include "xe_tile.h"
+#include "xe_wedge.h"
 
 /*
  * Interrupt registers for a unit are always consecutive and ordered
@@ -804,7 +805,13 @@ static void irq_uninstall(void *arg)
 
 int xe_irq_init(struct xe_device *xe)
 {
+	int err;
+
 	spin_lock_init(&xe->irq.lock);
+
+	err = drmm_mutex_init(&xe->drm, &xe->irq.state_lock);
+	if (err)
+		return err;
 
 	return xe_irq_msix_init(xe);
 }
@@ -850,7 +857,11 @@ static void xe_irq_msi_synchronize_irq(struct xe_device *xe)
 
 void xe_irq_suspend(struct xe_device *xe)
 {
-	atomic_set(&xe->irq.enabled, 0); /* no new irqs */
+	guard(mutex)(&xe->irq.state_lock);
+
+	/* System suspend may already have disabled IRQs before isolation. */
+	if (!atomic_xchg(&xe->irq.enabled, 0))
+		return;
 
 	/* flush irqs */
 	if (xe_device_has_msix(xe))
@@ -860,15 +871,19 @@ void xe_irq_suspend(struct xe_device *xe)
 	xe_irq_reset(xe); /* turn irqs off */
 }
 
-void xe_irq_resume(struct xe_device *xe)
+int xe_irq_resume(struct xe_device *xe)
 {
 	struct xe_gt *gt;
 	int id;
 
+	guard(mutex)(&xe->irq.state_lock);
+
+	if (xe_wedged_permanent(xe))
+		return -ECANCELED;
+
 	/*
-	 * lock not needed:
-	 * 1. no irq will arrive before the postinstall
-	 * 2. display is not yet resumed
+	 * irq.lock is not needed because no IRQ can arrive before
+	 * postinstall and the display has not been resumed yet.
 	 */
 	atomic_set(&xe->irq.enabled, 1);
 	xe_irq_reset(xe);
@@ -876,6 +891,8 @@ void xe_irq_resume(struct xe_device *xe)
 
 	for_each_gt(gt, xe, id)
 		xe_irq_enable_hwe(gt);
+
+	return 0;
 }
 
 /* MSI-X related definitions and functions below. */

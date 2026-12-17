@@ -845,6 +845,15 @@ __intel_display_driver_resume(struct intel_display *display,
 	return ret;
 }
 
+/* Unregistering a suspended display abandons the saved configuration. */
+void intel_display_driver_discard_suspend_state(struct intel_display *display)
+{
+	struct drm_atomic_commit *state = fetch_and_zero(&display->restore.modeset_state);
+
+	if (state)
+		drm_atomic_commit_put(state);
+}
+
 void intel_display_driver_pm_resume(struct intel_display *display)
 {
 	struct drm_atomic_commit *state = display->restore.modeset_state;
