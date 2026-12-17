@@ -40,6 +40,7 @@ struct xe_config_group_device {
 			struct wa_bb ctx_restore_post_bb[XE_ENGINE_CLASS_MAX];
 			u64 engines_allowed;
 			u64 gt_types_allowed;
+			int guc_log_level;
 			u32 migrate_ulls_period_ms;
 			bool enable_multi_queue;
 			bool enable_psmi;
