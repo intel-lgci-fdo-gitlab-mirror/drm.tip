@@ -1101,7 +1101,8 @@ int xe_gt_sanitize_freq(struct xe_gt *gt)
 
 	if ((!xe_uc_fw_is_available(&gt->uc.gsc.fw) ||
 	     xe_uc_fw_is_loaded(&gt->uc.gsc.fw) ||
-	     xe_uc_fw_is_in_error_state(&gt->uc.gsc.fw)) &&
+	     (xe_uc_fw_is_in_error_state(&gt->uc.gsc.fw) &&
+	      !xe_gsc_reload_in_progress(&gt->uc.gsc))) &&
 	    XE_GT_WA(gt, 22019338487))
 		ret = xe_guc_pc_restore_stashed_freq(&gt->uc.guc.pc);
 

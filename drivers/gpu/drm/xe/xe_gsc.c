@@ -187,6 +187,14 @@ static int gsc_fw_is_loaded(struct xe_gt *gt)
 			      HECI1_FWSTS1_INIT_COMPLETE;
 }
 
+static bool gsc_fw_is_in_reset(struct xe_gt *gt)
+{
+	u32 fwsts1 = xe_mmio_read32(&gt->mmio, HECI_FWSTS1(MTL_GSC_HECI1_BASE));
+
+	return REG_FIELD_GET(HECI1_FWSTS1_CURRENT_STATE, fwsts1) ==
+	       HECI1_FWSTS1_CURRENT_STATE_RESET;
+}
+
 static int gsc_fw_wait(struct xe_gt *gt)
 {
 	/*
@@ -265,7 +273,12 @@ static int gsc_upload_and_init(struct xe_gsc *gsc)
 	struct xe_gt *gt = gsc_to_gt(gsc);
 	struct xe_tile *tile = gt_to_tile(gt);
 	unsigned int fw_ref;
+	bool proxy_failed;
 	int ret;
+
+	spin_lock_irq(&gsc->lock);
+	proxy_failed = gsc->proxy.init_failed;
+	spin_unlock_irq(&gsc->lock);
 
 	if (tile->primary_gt && XE_GT_WA(tile->primary_gt, 14018094691)) {
 		fw_ref = xe_force_wake_get(gt_to_fw(tile->primary_gt), XE_FORCEWAKE_ALL);
@@ -285,10 +298,20 @@ static int gsc_upload_and_init(struct xe_gsc *gsc)
 	if (tile->primary_gt && XE_GT_WA(tile->primary_gt, 14018094691))
 		xe_force_wake_put(gt_to_fw(tile->primary_gt), fw_ref);
 
-	if (ret)
-		return ret;
+	if (ret) {
+		if (ret == -EEXIST)
+			return proxy_failed ? -ENODEV : -EEXIST;
 
-	xe_uc_fw_change_status(&gsc->fw, XE_UC_FIRMWARE_TRANSFERRED);
+		if (proxy_failed) {
+			spin_lock_irq(&gsc->lock);
+			gsc->proxy.init_failed = false;
+			spin_unlock_irq(&gsc->lock);
+		}
+		return ret;
+	}
+
+	if (!proxy_failed)
+		xe_uc_fw_change_status(&gsc->fw, XE_UC_FIRMWARE_TRANSFERRED);
 
 	/* GSC load is done, restore expected GT frequencies */
 	xe_gt_sanitize_freq(gt);
@@ -299,9 +322,19 @@ static int gsc_upload_and_init(struct xe_gsc *gsc)
 	if (xe_huc_is_authenticated(&gt->uc.huc, XE_HUC_AUTH_VIA_GUC))
 		xe_huc_auth(&gt->uc.huc, XE_HUC_AUTH_VIA_GSC);
 
+	if (proxy_failed) {
+		xe_gt_info(gt,
+			   "GSC FW reloaded without proxy (previous proxy init failed)\n");
+		return -ENODEV;
+	}
+
 	ret = xe_gsc_proxy_start(gsc);
-	if (ret)
+	if (ret) {
+		spin_lock_irq(&gsc->lock);
+		gsc->proxy.init_failed = true;
+		spin_unlock_irq(&gsc->lock);
 		return ret;
+	}
 
 	xe_gt_dbg(gt, "GSC proxy init completed\n");
 
@@ -372,10 +405,27 @@ static void gsc_work(struct work_struct *work)
 
 	if (actions & GSC_ACTION_FW_LOAD) {
 		ret = gsc_upload_and_init(gsc);
-		if (ret && ret != -EEXIST)
-			xe_uc_fw_change_status(&gsc->fw, XE_UC_FIRMWARE_LOAD_FAIL);
-		else
+		if (ret && ret != -EEXIST) {
+			if (!xe_uc_fw_is_in_error_state(&gsc->fw))
+				xe_uc_fw_change_status(&gsc->fw, XE_UC_FIRMWARE_LOAD_FAIL);
+		} else {
 			xe_uc_fw_change_status(&gsc->fw, XE_UC_FIRMWARE_RUNNING);
+		}
+
+		spin_lock_irq(&gsc->lock);
+		if (gsc->proxy.reload_in_progress) {
+			gsc->proxy.reload_in_progress = false;
+			complete_all(&gsc->proxy.reload_done);
+			spin_unlock_irq(&gsc->lock);
+
+			/*
+			 * Restore WA_22019338487 freq cap once the post-S3
+			 * reload has finished (whether it succeeded or failed).
+			 */
+			xe_gt_sanitize_freq(gt);
+		} else {
+			spin_unlock_irq(&gsc->lock);
+		}
 	}
 
 	if (actions & GSC_ACTION_SW_PROXY)
@@ -408,6 +458,7 @@ int xe_gsc_init(struct xe_gsc *gsc)
 	gsc->fw.type = XE_UC_FW_TYPE_GSC;
 	INIT_WORK(&gsc->work, gsc_work);
 	spin_lock_init(&gsc->lock);
+	init_completion(&gsc->proxy.reload_done);
 
 	/* The GSC uC is only available on the media GT */
 	if (tile->media_gt && (gt != tile->media_gt)) {
@@ -509,6 +560,17 @@ out_q:
 	return err;
 }
 
+bool xe_gsc_reload_in_progress(struct xe_gsc *gsc)
+{
+	bool reloading;
+
+	spin_lock_irq(&gsc->lock);
+	reloading = gsc->proxy.reload_in_progress;
+	spin_unlock_irq(&gsc->lock);
+
+	return reloading;
+}
+
 void xe_gsc_load_start(struct xe_gsc *gsc)
 {
 	struct xe_gt *gt = gsc_to_gt(gsc);
@@ -518,15 +580,37 @@ void xe_gsc_load_start(struct xe_gsc *gsc)
 		return;
 
 	/*
-	 * The GSC HW is only reset by driver FLR or D3cold entry. We don't
-	 * support the former at runtime, while the latter is only supported on
-	 * DGFX, for which we don't support GSC. Therefore, if GSC failed to
-	 * load previously there is no need to try again because the HW is
-	 * stuck in the error state.
+	 * On iGPUs, the GSC HW survives GT resets and D3hot, and at runtime is
+	 * only reset by driver FLR or ACPI S3 (D3cold is only supported on DGFX,
+	 * for which we don't support GSC). If GSC failed to load previously,
+	 * only retry when it failed solely at proxy init and the HW is back in
+	 * reset (e.g., after S3 resume) so media GT can re-enter MC6.
 	 */
 	xe_assert(xe, !IS_DGFX(xe));
-	if (xe_uc_fw_is_in_error_state(&gsc->fw))
+	if (xe_uc_fw_is_in_error_state(&gsc->fw)) {
+		bool proxy_failed;
+
+		spin_lock_irq(&gsc->lock);
+		proxy_failed = gsc->proxy.init_failed &&
+			       !gsc->proxy.reload_in_progress;
+		spin_unlock_irq(&gsc->lock);
+
+		if (!proxy_failed || !gsc_fw_is_in_reset(gt))
+			return;
+
+		spin_lock_irq(&gsc->lock);
+		if (!gsc->proxy.init_failed || gsc->proxy.reload_in_progress) {
+			spin_unlock_irq(&gsc->lock);
+			return;
+		}
+		gsc->proxy.reload_in_progress = true;
+		reinit_completion(&gsc->proxy.reload_done);
+		gsc->work_actions |= GSC_ACTION_FW_LOAD;
+		spin_unlock_irq(&gsc->lock);
+
+		queue_work(gsc->wq, &gsc->work);
 		return;
+	}
 
 	/* GSC FW survives GT reset and D3Hot */
 	if (gsc_fw_is_loaded(gt)) {
@@ -561,6 +645,12 @@ int xe_gsc_reinit(struct xe_gsc *gsc)
 	if (!xe_uc_fw_is_loadable(&gsc->fw))
 		return 0;
 
+	spin_lock_irq(&gsc->lock);
+	gsc->proxy.init_failed = false;
+	gsc->proxy.reload_in_progress = false;
+	complete_all(&gsc->proxy.reload_done);
+	spin_unlock_irq(&gsc->lock);
+
 	return xe_uc_fw_reinit(&gsc->fw);
 }
 
@@ -569,8 +659,24 @@ void xe_gsc_stop_prepare(struct xe_gsc *gsc)
 	struct xe_gt *gt = gsc_to_gt(gsc);
 	int ret;
 
-	if (!xe_uc_fw_is_loadable(&gsc->fw) || xe_uc_fw_is_in_error_state(&gsc->fw))
+	if (!xe_uc_fw_is_loadable(&gsc->fw))
 		return;
+
+	if (xe_uc_fw_is_in_error_state(&gsc->fw)) {
+		if (!xe_gsc_reload_in_progress(gsc))
+			return;
+
+		/*
+		 * Wait for an in-flight proxy-failed post-S3 reload (FW upload
+		 * and HuC auth) before stopping the GT so we neither reset
+		 * mid-load nor stall waiting for proxy init that is skipped.
+		 */
+		if (!wait_for_completion_timeout(&gsc->proxy.reload_done,
+						 msecs_to_jiffies(1000)))
+			xe_gt_err(gt,
+				  "failed to wait for GSC FW reload before uc stop\n");
+		return;
+	}
 
 	xe_force_wake_assert_held(gt_to_fw(gt), XE_FW_GSC);
 

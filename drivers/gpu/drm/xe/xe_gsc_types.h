@@ -6,6 +6,7 @@
 #ifndef _XE_GSC_TYPES_H_
 #define _XE_GSC_TYPES_H_
 
+#include <linux/completion.h>
 #include <linux/iosys-map.h>
 #include <linux/mutex.h>
 #include <linux/spinlock.h>
@@ -60,6 +61,15 @@ struct xe_gsc {
 		bool component_added;
 		/** @proxy.started: whether the proxy has been started */
 		bool started;
+		/** @proxy.init_failed: whether proxy init previously failed (protected by @lock) */
+		bool init_failed;
+		/**
+		 * @proxy.reload_in_progress: whether a proxy-failed post-S3
+		 * reload is active (protected by @lock)
+		 */
+		bool reload_in_progress;
+		/** @proxy.reload_done: signaled when a proxy-failed post-S3 reload completes */
+		struct completion reload_done;
 		/** @proxy.bo: object to store message to and from the GSC */
 		struct xe_bo *bo;
 		/** @proxy.to_gsc: map of the memory used to send messages to the GSC */
