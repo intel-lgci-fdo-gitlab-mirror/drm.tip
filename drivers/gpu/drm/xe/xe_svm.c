@@ -1896,6 +1896,12 @@ static void xe_pagemap_destroy_work(struct work_struct *work)
 	struct drm_device *drm = xpagemap->dpagemap.drm;
 	int idx;
 
+	/* Skip teardown if xe_pagemap_create() failed before setting hpa_base */
+	if (!xpagemap->hpa_base) {
+		kfree(xpagemap);
+		return;
+	}
+
 	/*
 	 * Only unmap / release if devm_ release hasn't run yet.
 	 * Otherwise the devm_ callbacks have already released, or
