@@ -403,6 +403,31 @@ exit:
 	return size;
 }
 
+static u32 update_eu_stall_buf_write_pointers(struct xe_eu_stall_data_stream *stream)
+{
+	u32 read_ptr, write_ptr_reg, write_ptr, total_data = 0;
+	u32 buf_size = stream->per_xecore_buf_size;
+	struct per_xecore_buf *xecore_buf;
+	struct xe_gt *gt = stream->gt;
+	u16 group, instance;
+	unsigned int xecore;
+
+	for_each_dss_steering(xecore, gt, group, instance) {
+		xecore_buf = &stream->xecore_buf[xecore];
+		read_ptr = xecore_buf->read;
+		write_ptr_reg = xe_gt_mcr_unicast_read(gt, XEHPC_EUSTALL_REPORT,
+						       group, instance);
+		write_ptr = REG_FIELD_GET(XEHPC_EUSTALL_REPORT_WRITE_PTR_MASK, write_ptr_reg);
+		write_ptr <<= 6;
+		write_ptr &= ((buf_size << 1) - 1);
+		total_data += buf_data_size(buf_size, read_ptr, write_ptr);
+		if (write_ptr_reg & XEHPC_EUSTALL_REPORT_OVERFLOW_DROP)
+			set_bit(xecore, stream->data_drop.mask);
+		xecore_buf->write = write_ptr;
+	}
+	return total_data;
+}
+
 /**
  * eu_stall_data_buf_poll - Poll for EU stall data in the buffer.
  *
@@ -413,32 +438,15 @@ exit:
  */
 static bool eu_stall_data_buf_poll(struct xe_eu_stall_data_stream *stream)
 {
-	u32 read_ptr, write_ptr_reg, write_ptr, total_data = 0;
-	u32 buf_size = stream->per_xecore_buf_size;
-	struct per_xecore_buf *xecore_buf;
 	struct xe_gt *gt = stream->gt;
 	bool min_data_present = false;
-	u16 group, instance;
-	unsigned int xecore;
+	u32 total_data = 0;
 
 	mutex_lock(&stream->xecore_buf_lock);
-	for_each_dss_steering(xecore, gt, group, instance) {
-		xecore_buf = &stream->xecore_buf[xecore];
-		read_ptr = xecore_buf->read;
-		write_ptr_reg = xe_gt_mcr_unicast_read(gt, XEHPC_EUSTALL_REPORT,
-						       group, instance);
-		write_ptr = REG_FIELD_GET(XEHPC_EUSTALL_REPORT_WRITE_PTR_MASK, write_ptr_reg);
-		write_ptr <<= 6;
-		write_ptr &= ((buf_size << 1) - 1);
-		if (!min_data_present) {
-			total_data += buf_data_size(buf_size, read_ptr, write_ptr);
-			if (num_data_rows(total_data) >= stream->wait_num_reports)
-				min_data_present = true;
-		}
-		if (write_ptr_reg & XEHPC_EUSTALL_REPORT_OVERFLOW_DROP)
-			set_bit(xecore, stream->data_drop.mask);
-		xecore_buf->write = write_ptr;
-	}
+	total_data = update_eu_stall_buf_write_pointers(stream);
+	if (num_data_rows(total_data) >= stream->wait_num_reports)
+		min_data_present = true;
+
 	/* If a GT or engine reset happens during EU stall sampling,
 	 * all EU stall registers get reset to 0 and the cached values of
 	 * the EU stall data buffers' read pointers are out of sync with
@@ -875,6 +883,7 @@ static int xe_eu_stall_enable_locked(struct xe_eu_stall_data_stream *stream)
 static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 {
 	struct xe_gt *gt = stream->gt;
+	u32 old_data_size, data_size;
 	int ret = 0;
 
 	if (!stream->enabled)
@@ -885,6 +894,17 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 	xe_gt_mcr_multicast_rmw(gt, XEHPC_EUSTALL_BASE, XEHPC_EUSTALL_BASE_ENABLE_SAMPLING, 0);
 
 	cancel_delayed_work_sync(&stream->buf_poll_work);
+	/*
+	 * EU stall buffer write pointers can move even after EU stall
+	 * is disabled if there are any writes in progress at the time
+	 * of disable. Poll write pointers until they stop moving.
+	 */
+	data_size = update_eu_stall_buf_write_pointers(stream);
+	do {
+		msleep(POLL_PERIOD_MS);
+		old_data_size = data_size;
+		data_size = update_eu_stall_buf_write_pointers(stream);
+	} while (old_data_size != data_size);
 
 	return ret;
 }
