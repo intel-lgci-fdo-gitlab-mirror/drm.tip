@@ -318,6 +318,29 @@ static u32 pc_get_min_freq(struct xe_guc_pc *pc)
 	return decode_freq(freq);
 }
 
+static int pc_get_override_param_locked(struct xe_guc_pc *pc, u32 id, u32 *val)
+{
+	u32 bits;
+	int ret;
+
+	if (id >= SLPC_MAX_OVERRIDE_PARAMETERS)
+		return -EINVAL;
+
+	lockdep_assert_held(&pc->freq_lock);
+
+	ret = pc_action_query_task_state(pc);
+	if (ret)
+		return ret;
+
+	bits = slpc_shared_data_read(pc, override_params.bits[id / 32]);
+	if (!(bits & BIT(id % 32)))
+		return -ENOENT;
+
+	*val = slpc_shared_data_read(pc, override_params.values[id]);
+
+	return 0;
+}
+
 static void pc_set_manual_rp_ctrl(struct xe_guc_pc *pc, bool enable)
 {
 	struct xe_gt *gt = pc_to_gt(pc);
@@ -636,6 +659,22 @@ int xe_guc_pc_get_min_freq(struct xe_guc_pc *pc, u32 *freq)
 	return xe_guc_pc_get_min_freq_locked(pc, freq);
 }
 
+static int pc_restore_default_min_freq_locked(struct xe_guc_pc *pc)
+{
+	int ret;
+
+	lockdep_assert_held(&pc->freq_lock);
+
+	pc->user_requested_min = 0;
+	ret = pc_action_set_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY,
+				  pc->default_ignore_eff_freq);
+	if (!ret)
+		return pc_action_set_param(pc, SLPC_PARAM_GLOBAL_MIN_GT_UNSLICE_FREQ_MHZ,
+					   pc->default_min_freq);
+
+	return ret;
+}
+
 static int xe_guc_pc_set_min_freq_locked(struct xe_guc_pc *pc, u32 freq)
 {
 	int ret;
@@ -645,6 +684,9 @@ static int xe_guc_pc_set_min_freq_locked(struct xe_guc_pc *pc, u32 freq)
 	/* Might be in the middle of a gt reset */
 	if (!pc->freq_ready)
 		return -EAGAIN;
+
+	if (!freq)
+		return pc_restore_default_min_freq_locked(pc);
 
 	ret = pc_set_min_freq(pc, freq);
 	if (ret)
@@ -658,7 +700,7 @@ static int xe_guc_pc_set_min_freq_locked(struct xe_guc_pc *pc, u32 freq)
 /**
  * xe_guc_pc_set_min_freq - Set the minimal operational frequency
  * @pc: The GuC PC
- * @freq: The selected minimal frequency
+ * @freq: The selected minimal frequency, or 0 to restore the default
  *
  * Returns: 0 on success,
  *         -EAGAIN if GuC PC not ready (likely in middle of a reset),
@@ -715,6 +757,11 @@ static int xe_guc_pc_set_max_freq_locked(struct xe_guc_pc *pc, u32 freq)
 	if (!pc->freq_ready)
 		return -EAGAIN;
 
+	if (!freq) {
+		pc->user_requested_max = 0;
+		return pc_set_max_freq(pc, pc->default_max_freq);
+	}
+
 	ret = pc_set_max_freq(pc, freq);
 	if (ret)
 		return ret;
@@ -727,7 +774,7 @@ static int xe_guc_pc_set_max_freq_locked(struct xe_guc_pc *pc, u32 freq)
 /**
  * xe_guc_pc_set_max_freq - Set the maximum operational frequency
  * @pc: The GuC PC
- * @freq: The selected maximum frequency value
+ * @freq: The selected maximum frequency value, or 0 to restore the default
  *
  * Returns: 0 on success,
  *         -EAGAIN if GuC PC not ready (likely in middle of a reset),
@@ -912,7 +959,7 @@ static bool pc_needs_min_freq_change(struct xe_guc_pc *pc)
 static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
 {
 	int ret;
-	u32 min_freq;
+	u32 min_freq, max_freq;
 
 	lockdep_assert_held(&pc->freq_lock);
 
@@ -925,10 +972,13 @@ static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
 	 * overclocking. Let's adjust it to the Hardware RP0, which is the
 	 * regular maximum
 	 */
-	if (pc_get_max_freq(pc) > pc->rp0_freq) {
+	max_freq = pc_get_max_freq(pc);
+	if (max_freq > pc->rp0_freq) {
 		ret = pc_set_max_freq(pc, pc->rp0_freq);
 		if (ret)
 			goto out;
+
+		max_freq = pc->rp0_freq;
 	}
 
 	/*
@@ -955,9 +1005,23 @@ static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
 	 * we aren't expecting high power output across board
 	 *
 	 */
-	if (pc_needs_min_freq_change(pc) && min_freq < BMG_MIN_FREQ)
+	if (pc_needs_min_freq_change(pc) && min_freq < BMG_MIN_FREQ) {
 		ret = pc_set_min_freq(pc, BMG_MIN_FREQ);
+		if (ret)
+			goto out;
 
+		min_freq = BMG_MIN_FREQ;
+	}
+
+	pc->default_min_freq = min_freq;
+	pc->default_max_freq = max_freq;
+	ret = pc_get_override_param_locked(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY,
+					   &pc->default_ignore_eff_freq);
+	if (ret == -ENOENT) {
+		/* Unlikely scenario, ignore_eff_freq is an override param */
+		pc->default_ignore_eff_freq = 0;
+		ret = 0;
+	}
 out:
 	return ret;
 }

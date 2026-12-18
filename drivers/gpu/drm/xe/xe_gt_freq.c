@@ -45,8 +45,8 @@
  *
  * **Read-write** attributes:
  *
- * - ``min_freq``: Min frequency request.
- * - ``max_freq``: Max frequency request.
+ * - ``min_freq``: Min frequency request. Write 0 to restore the default.
+ * - ``max_freq``: Max frequency request. Write 0 to restore the default.
  *                 If max <= min, then freq_min becomes a fixed frequency
  *                 request.
  */
