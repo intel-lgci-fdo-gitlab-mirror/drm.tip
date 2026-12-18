@@ -30,6 +30,8 @@
 #include "xe_log.h"
 #include "xe_mmio.h"
 #include "xe_module.h"
+#include "xe_pcode.h"
+#include "xe_pcode_api.h"
 #include "xe_pci_error.h"
 #include "xe_pci_rebar.h"
 #include "xe_pci_sriov.h"
@@ -493,6 +495,8 @@ static const struct xe_device_desc cri_desc = {
 	.has_device_uid = true,
 	.has_driver_cper = true,
 	.has_drm_ras = true,
+	.has_fan = true,
+	.has_fan_control = true,
 	.has_flat_ccs = false,
 	.has_gsc_nvm = 1,
 	.has_i2c = true,
@@ -1048,6 +1052,25 @@ static int xe_probe_info(struct xe_device *xe,
 	return 0;
 }
 
+static bool xe_has_fan_control(struct xe_device *xe)
+{
+	u32 num_fans = 0;
+	int ret;
+
+	if (!xe->desc->has_fan_control)
+		return false;
+
+	if (xe->info.platform != XE_CRESCENTISLAND)
+		return true;
+
+	ret = xe_pcode_read(xe_device_get_root_tile(xe),
+			    PCODE_MBOX(FAN_SPEED_CONTROL, FSC_READ_NUM_FANS, 0), &num_fans,
+			    NULL);
+	if (ret)
+		return false;
+	return hweight32(num_fans) ? true : false;
+}
+
 /*
  * Initialize device info content that does require knowledge about
  * graphics / media IP version.
@@ -1154,6 +1177,8 @@ static int xe_info_init(struct xe_device *xe,
 	 */
 	for_each_gt(gt, xe, id)
 		xe->info.gt_count++;
+
+	xe->info.has_fan_control = xe_has_fan_control(xe);
 
 	return 0;
 }
