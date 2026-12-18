@@ -605,7 +605,7 @@ static ssize_t xe_eu_stall_stream_read_locked(struct xe_eu_stall_data_stream *st
 
 /*
  * Userspace must enable the EU stall stream with DRM_XE_OBSERVATION_IOCTL_ENABLE
- * before calling read().
+ * before calling blocking read().
  *
  * Returns: The number of bytes copied or a negative error code on failure.
  *	    -EIO if HW drops any EU stall data when the buffer is full.
@@ -621,12 +621,11 @@ static ssize_t xe_eu_stall_stream_read(struct file *file, char __user *buf,
 	if (aligned_count == 0)
 		return -EINVAL;
 
-	if (!stream->enabled) {
-		xe_gt_dbg(gt, "EU stall data stream not enabled to read\n");
-		return -EINVAL;
-	}
-
 	if (!(file->f_flags & O_NONBLOCK)) {
+		if (!stream->enabled) {
+			xe_gt_dbg(gt, "EU stall data stream not enabled to read\n");
+			return -EINVAL;
+		}
 		do {
 			ret = wait_event_interruptible(stream->poll_wq, stream->pollin);
 			if (ret)

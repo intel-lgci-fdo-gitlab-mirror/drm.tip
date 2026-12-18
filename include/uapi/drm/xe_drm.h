@@ -2122,8 +2122,8 @@ enum drm_xe_pxp_session_type {
  *
  * With the file descriptor obtained from open, user space must enable
  * the EU stall stream fd with %DRM_XE_OBSERVATION_IOCTL_ENABLE before
- * calling read(). EIO errno from read() indicates HW dropped data
- * due to full buffer.
+ * calling blocking read(). EIO errno from read() indicates that the HW
+ * dropped data due to full buffer.
  */
 enum drm_xe_eu_stall_property_id {
 #define DRM_XE_EU_STALL_EXTENSION_SET_PROPERTY		0
