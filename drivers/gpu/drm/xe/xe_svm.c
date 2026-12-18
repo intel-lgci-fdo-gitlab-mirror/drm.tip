@@ -1394,13 +1394,14 @@ get_pages:
 			range_debug(range, "PAGE FAULT - RETRY PAGES");
 			goto retry;
 		} else {
-			xe_log_err(gt, PAGEFAULT, err,
-				   "Get pages failed, retry count exceeded, ASID=%u, GPUVM=%s\n",
-				   vm->usm.asid, vm->svm.gpusvm.name);
+			drm_dbg(&vm->xe->drm,
+				"Get pages failed, retry count exceeded, asid=%u, gpusvm=%p, errno=%pe\n",
+				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
 		}
 	}
 	if (err) {
 		range_debug(range, "PAGE FAULT - FAIL PAGE COLLECT");
+		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_SVM_GET_PAGES);
 		goto err_out;
 	} else if (IS_ENABLED(CONFIG_DRM_XE_DEBUG_VM)) {
 		drm_dbg(&vm->xe->drm, "After page collect data location is %sin \"%s\".\n",
@@ -1471,7 +1472,8 @@ err_out:
  * Create GPU bindings for a SVM page fault. Optionally migrate to device
  * memory.
  *
- * Return: 0 on success, negative error code on error.
+ * Return: 0 on success, -EAGAIN if the caller should retry with vm->lock
+ * dropped, negative error code on error.
  */
 int xe_svm_handle_pagefault(struct xe_vm *vm, struct xe_vma *vma,
 			    struct xe_pagefault *pf, struct xe_gt *gt,
@@ -1501,6 +1503,10 @@ retry:
 		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_NONE);
 		goto retry;
 	}
+	/* CPU mappings kept changing; the caller retries with vm->lock dropped */
+	if (ret == -EBUSY &&
+	    xe_pagefault_get_error(pf) == XE_PAGEFAULT_ERROR_SVM_GET_PAGES)
+		return -EAGAIN;
 	if (ret && xe_pagefault_get_error(pf) == XE_PAGEFAULT_ERROR_NONE)
 		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_SVM_SERVICE_FAILED);
 	return ret;

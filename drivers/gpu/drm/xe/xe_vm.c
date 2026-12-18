@@ -3316,7 +3316,8 @@ static void prefetch_thread_func(struct prefetch_thread *thread)
 	if (err) {
 		drm_dbg(&vm->xe->drm, "Get pages failed, asid=%u, gpusvm=%p, errno=%pe\n",
 			vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
-		if (err == -EOPNOTSUPP || err == -EFAULT || err == -EPERM)
+		if (err == -EOPNOTSUPP || err == -EFAULT || err == -EPERM ||
+		    err == -EBUSY)
 			err = -ENODATA;
 		thread->err = err;
 		return;

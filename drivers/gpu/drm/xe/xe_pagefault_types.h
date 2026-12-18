@@ -94,6 +94,11 @@ enum xe_pagefault_error {
 	 * an SVM range covering the faulted address
 	 */
 	XE_PAGEFAULT_ERROR_SVM_RANGE_NOT_FOUND,
+	/**
+	 * @XE_PAGEFAULT_ERROR_SVM_GET_PAGES: Failed to collect pages for an
+	 * SVM range
+	 */
+	XE_PAGEFAULT_ERROR_SVM_GET_PAGES,
 	/** @XE_PAGEFAULT_ERROR_SVM_REBIND: Failed to rebind an SVM range into page tables */
 	XE_PAGEFAULT_ERROR_SVM_REBIND,
 	/**

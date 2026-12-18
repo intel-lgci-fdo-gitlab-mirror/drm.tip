@@ -49,6 +49,8 @@
  * userptr_repin_timeout_ms - Report/change the overall time, in
  * milliseconds, a userptr repin is retried, with all locks dropped between
  * the attempts, when the CPU mappings keep changing during the repin. The
+ * same budget bounds -EBUSY retries of SVM (CPU address mirror) page fault
+ * page collection, measured from the first -EBUSY of that fault. The
  * time is measured from the first repin attempt after an invalidation. When
  * it expires the repin fails with -EBUSY. Zero means retry indefinitely.
  * Valid values are 0 to INT_MAX (capped by MAX_JIFFY_OFFSET). The value is

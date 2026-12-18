@@ -281,6 +281,7 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
 	struct xe_device *xe = gt_to_xe(gt);
 	struct xe_vm *vm;
 	struct xe_vma *vma = NULL;
+	unsigned long busy_start = 0;
 	int err;
 	bool atomic;
 	u32 asid = FIELD_GET(XE_PAGEFAULT_ASID_MASK, pf->consumer.id);
@@ -300,6 +301,7 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
 
 	xe_migrate_ulls_enter(gt_to_tile(gt)->migrate);
 
+retry:
 	down_read(&vm->lock);
 
 	if (xe_vm_is_closed(vm)) {
@@ -324,11 +326,28 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
 
 	atomic = xe_pagefault_access_is_atomic(pf->consumer.access_type);
 
-	if (xe_vma_is_cpu_addr_mirror(vma))
+	if (xe_vma_is_cpu_addr_mirror(vma)) {
 		err = xe_svm_handle_pagefault(vm, vma, pf, gt,
 					      xe_pagefault_addr(pf), atomic);
-	else
+		if (err == -EAGAIN) {
+			/* Shares the userptr repin budget */
+			u32 timeout_ms = READ_ONCE(xe->userptr_repin_timeout_ms);
+
+			if (!busy_start)
+				busy_start = jiffies;
+			if (!timeout_ms ||
+			    time_before(jiffies, busy_start +
+					msecs_to_jiffies(timeout_ms))) {
+				up_read(&vm->lock);
+				cond_resched();
+				xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_NONE);
+				goto retry;
+			}
+			err = -EBUSY;
+		}
+	} else {
 		err = xe_pagefault_handle_vma(gt, vma, pf, atomic);
+	}
 
 unlock_vm:
 	if (err)
@@ -616,6 +635,8 @@ static const char *xe_pagefault_error_to_str(enum xe_pagefault_error error)
 		return "SVM_GARBAGE_COLLECTOR";
 	case XE_PAGEFAULT_ERROR_SVM_RANGE_NOT_FOUND:
 		return "SVM_RANGE_NOT_FOUND";
+	case XE_PAGEFAULT_ERROR_SVM_GET_PAGES:
+		return "SVM_GET_PAGES";
 	case XE_PAGEFAULT_ERROR_SVM_REBIND:
 		return "SVM_REBIND";
 	case XE_PAGEFAULT_ERROR_SVM_NEEDS_VRAM_CHECK:
