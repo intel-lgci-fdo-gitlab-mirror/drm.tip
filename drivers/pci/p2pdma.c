@@ -286,6 +286,8 @@ int pcim_p2pdma_init(struct pci_dev *pdev)
 		p2p->mem[i].owner = &pdev->dev;
 		p2p->mem[i].bus_offset =
 			pci_bus_address(pdev, i) - pci_resource_start(pdev, i);
+		p2p->mem[i].bus_end =
+			pci_resource_end(pdev, i) + p2p->mem[i].bus_offset;
 	}
 
 	ret = devm_add_action_or_reset(&pdev->dev, pci_p2pdma_release, pdev);
@@ -1149,7 +1151,14 @@ enum pci_p2pdma_map_type pci_p2pdma_map_type(struct p2pdma_provider *provider,
 	rcu_read_unlock();
 
 	if (type == PCI_P2PDMA_MAP_UNKNOWN)
-		return calc_map_type_and_dist(pdev, client, &dist, true);
+		type = calc_map_type_and_dist(pdev, client, &dist, true);
+
+	if (type == PCI_P2PDMA_MAP_BUS_ADDR &&
+	    provider->bus_end > dma_get_mask(dev)) {
+		pci_dbg(client, "cannot reach P2PDMA bus address %#llx of %s within its DMA mask\n",
+			provider->bus_end, pci_name(pdev));
+		return PCI_P2PDMA_MAP_NOT_SUPPORTED;
+	}
 
 	return type;
 }

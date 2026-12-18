@@ -22,10 +22,12 @@ struct scatterlist;
  * A p2pdma provider is a range of MMIO address space available to the CPU.
  * @owner: Device to which this provider belongs.
  * @bus_offset: Bus offset for p2p communication.
+ * @bus_end: Last bus address of the BAR backing this provider.
  */
 struct p2pdma_provider {
 	struct device *owner;
 	u64 bus_offset;
+	u64 bus_end;
 };
 
 enum pci_p2pdma_map_type {
