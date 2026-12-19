@@ -234,6 +234,14 @@ static void vf_migration_init_early(struct xe_device *xe)
 
 }
 
+static void vf_page_offline_init_early(struct xe_device *xe)
+{
+	if (xe->info.platform != XE_CRESCENTISLAND)
+		return;
+
+	xe_sriov_dbg(xe, "page offlining is controlled by the PF, configfs policy is ignored\n");
+}
+
 /**
  * xe_sriov_vf_init_early - Initialize SR-IOV VF specific data.
  * @xe: the &xe_device to initialize
@@ -241,6 +249,7 @@ static void vf_migration_init_early(struct xe_device *xe)
 void xe_sriov_vf_init_early(struct xe_device *xe)
 {
 	vf_migration_init_early(xe);
+	vf_page_offline_init_early(xe);
 }
 
 static int vf_migration_init_late(struct xe_device *xe)
