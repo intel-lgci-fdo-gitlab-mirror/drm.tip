@@ -17,7 +17,7 @@
 #define TEST_ACTION	0xa
 #define TEST_DATA(n)	(0xd0 + (n))
 
-static int replacement_relay_get_totalvfs(struct xe_guc_relay *relay)
+static int replacement_relay_get_num_remotes(struct xe_guc_relay *relay)
 {
 	return TEST_VFID;
 }
@@ -39,8 +39,8 @@ static int relay_test_init(struct kunit *test)
 	KUNIT_ASSERT_EQ(test, xe_sriov_init(xe), 0);
 
 	relay = &xe_device_get_gt(xe, 0)->uc.guc.relay;
-	kunit_activate_static_stub(test, relay_get_totalvfs,
-				   replacement_relay_get_totalvfs);
+	kunit_activate_static_stub(test, relay_get_num_remotes,
+				   replacement_relay_get_num_remotes);
 
 	KUNIT_ASSERT_EQ(test, xe_guc_relay_init(relay), 0);
 	KUNIT_EXPECT_TRUE(test, relay_is_ready(relay));
