@@ -351,10 +351,10 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 	/*
 	 * Handle return code from address fault handling function:
 	 *  0: Page softofflined, remove from firmware queue
-	 * -EIO: Address belongs to a critical BO/stolen area that cannot be offlined
+	 * -EIO: Address belongs to a critical BO/active stolen memory that cannot be offlined
 	 * -ENOMEM: Failed to allocate BO for soft-offlining the page
-	 * -EEXIST: Address is soft offlined but yet to be offlined by firmware for second
-	 * occurrence
+	 * -EEXIST: Address is already soft offlined and pending firmware offlining on a second
+	 * occurrence, or lies in reserved stolen memory and is ignored
 	 */
 
 	switch (ret) {
@@ -365,6 +365,13 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 		xe_err(xe, "[RAS]: Page address 0x%llx belongs to critical BO\n", page_address);
 		return ret;
 	case -EEXIST:
+		/* Reserved stolen memory is no longer in use, no action is needed */
+		if (xe_ttm_vram_stolen_reserved(xe, addr)) {
+			xe_dbg(xe, "[RAS]: Page address 0x%llx in reserved stolen memory\n",
+			       page_address);
+			return 0;
+		}
+
 		xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
 		       page_address);
 		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
