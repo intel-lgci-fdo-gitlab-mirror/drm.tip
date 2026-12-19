@@ -42,6 +42,7 @@
 #define GSMBASE					XE_REG(0x108100)
 
 #define STOLEN_RESERVED				XE_REG(0x1082c0)
+#define   WOPCM_BASE_MASK			REG_GENMASK64(63, 20)
 #define   WOPCM_SIZE_MASK			REG_GENMASK64(9, 7)
 
 #define SG_TILE_ADDR_RANGE(_idx)		XE_REG(0x1083a0 + (_idx) * 4)

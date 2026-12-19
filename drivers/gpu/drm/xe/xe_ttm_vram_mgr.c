@@ -6,6 +6,7 @@
 
 #include <linux/cgroup_dmem.h>
 #include <linux/debugfs.h>
+#include <linux/overflow.h>
 
 #include <drm/drm_managed.h>
 #include <drm/drm_drv.h>
@@ -27,6 +28,7 @@
 #include "xe_printk.h"
 #include "xe_ras.h"
 #include "xe_res_cursor.h"
+#include "xe_tile.h"
 #include "xe_ttm_stolen_mgr.h"
 #include "xe_ttm_vram_mgr.h"
 #include "xe_vram_types.h"
@@ -1025,6 +1027,96 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 	return 0;
 }
 
+static u64 xe_tile_stolen_top(struct xe_tile *tile)
+{
+	u64 pavpc, wopcm_base, stolen_top;
+
+	pavpc = xe_mmio_read64_2x32(&tile->mmio, STOLEN_RESERVED);
+	/* All-ones means the read failed (e.g. unpowered tile); don't trust it */
+	if (pavpc == U64_MAX)
+		return 0;
+
+	wopcm_base = pavpc & WOPCM_BASE_MASK;
+
+	/* Size decode (incl. the non-contiguous 16M/32M encodings) lives in xe_tile_wopcm_size() */
+	if (check_add_overflow(wopcm_base, (u64)xe_tile_wopcm_size(tile), &stolen_top))
+		return 0;
+
+	return stolen_top;
+}
+
+static bool xe_tile_addr_is_stolen_reserved(struct xe_tile *tile, u64 addr)
+{
+	struct xe_vram_region *vr = tile->mem.vram;
+	u64 usable_end, phys_end, stolen_top;
+
+	if (!vr)
+		return false;
+
+	usable_end = vr->dpa_base + vr->usable_size;
+	phys_end = vr->dpa_base + vr->actual_physical_size;
+
+	if (addr < usable_end || addr >= phys_end)
+		return false;
+
+	/* STOLEN_RESERVED already encodes an absolute device physical address */
+	stolen_top = xe_tile_stolen_top(tile);
+	return stolen_top && addr >= stolen_top;
+}
+
+/**
+ * xe_ttm_vram_stolen_reserved - Check if address falls in stolen reserved zone
+ * @xe: pointer to parent device
+ * @addr: physical faulty address
+ *
+ * Check whether @addr lies above the active stolen memory top (WOPCM top)
+ * within any tile's physical VRAM region, where pages are tracked as
+ * reserved in vram_bad_pages without triggering buddy offlining or reset.
+ *
+ * Return: true if @addr is within the stolen reserved range on any tile,
+ * false otherwise.
+ */
+bool xe_ttm_vram_stolen_reserved(struct xe_device *xe, u64 addr)
+{
+	struct xe_tile *tile;
+	u8 id;
+
+	for_each_tile(tile, xe, id) {
+		if (xe_tile_addr_is_stolen_reserved(tile, addr))
+			return true;
+	}
+
+	return false;
+}
+EXPORT_SYMBOL(xe_ttm_vram_stolen_reserved);
+
+static int xe_ttm_vram_record_stolen_reserved(struct xe_vram_region *vr, u64 addr)
+{
+	struct xe_ttm_vram_mgr *vram_mgr = &vr->ttm;
+	struct xe_ttm_vram_offline_resource *nentry;
+	/* Track relative to vr->dpa_base, matching xe_ttm_vram_reserve_page_at_addr() */
+	u64 page_addr = ALIGN_DOWN(addr - vr->dpa_base, PAGE_SIZE);
+
+	scoped_guard(mutex, &vram_mgr->lock) {
+		if (xe_ttm_vram_page_already_processed(vram_mgr, page_addr))
+			return -EEXIST;
+
+		nentry = kzalloc_obj(*nentry);
+		if (!nentry)
+			return -ENOMEM;
+
+		INIT_LIST_HEAD(&nentry->blocks);
+		nentry->addr = page_addr;
+		nentry->mode = XE_PAGE_OFFLINE_HARD;
+		nentry->last_seen = jiffies;
+
+		++vram_mgr->n_offlined_pages;
+		list_add_tail(&nentry->offlined_link, &vram_mgr->offlined_pages);
+	}
+
+	return 0;
+}
+
 static struct xe_vram_region *xe_ttm_vram_addr_to_region(struct xe_device *xe, u64 addr)
 {
 	struct xe_tile *tile;
@@ -1032,23 +1124,37 @@ static struct xe_vram_region *xe_ttm_vram_addr_to_region(struct xe_device *xe, u
 
 	for_each_tile(tile, xe, id) {
 		struct xe_vram_region *vr = tile->mem.vram;
+		u64 usable_end, phys_end;
 
 		if (!vr)
 			continue;
 
-		if (addr >= vr->dpa_base && addr < (vr->dpa_base + vr->usable_size))
+		usable_end = vr->dpa_base + vr->usable_size;
+		phys_end = vr->dpa_base + vr->actual_physical_size;
+
+		if (addr >= vr->dpa_base && addr < usable_end)
 			return vr;
 
-		/* CCS, GSM, or DSM — infrastructure zone, needs reset */
-		if (addr >= (vr->dpa_base + vr->usable_size) &&
-		    addr < (vr->dpa_base + vr->actual_physical_size))
+		if (addr >= usable_end && addr < phys_end) {
+			if (xe_tile_addr_is_stolen_reserved(tile, addr)) {
+				int ret;
+
+				/* Recording is itself a form of page-offline bookkeeping */
+				if (!xe_ras_get_enable_vram_page_offline(xe))
+					return ERR_PTR(-EOPNOTSUPP);
+
+				ret = xe_ttm_vram_record_stolen_reserved(vr, addr);
+				if (ret && ret != -EEXIST)
+					return ERR_PTR(ret);
+
+				return ERR_PTR(-EEXIST);
+			}
+
+			/* GSM / CCS / active stolen below WOPCM top -> trigger SBR */
 			return NULL;
+		}
 	}
 
-	/*
-	 * Return an explicit error pointer so the caller knows the addr
-	 * is invalid and should be ignored, NOT SBR.
-	 */
 	return ERR_PTR(-EOPNOTSUPP);
 }
 
