@@ -417,12 +417,12 @@ xe_pagefault_queue_unchain_requeue(struct xe_pagefault_queue *pf_queue,
 
 	xe_gt_stats_incr(gt, XE_GT_STATS_ID_CHAIN_MISMATCH_PAGEFAULT_COUNT, 1);
 
-	pf->consumer.alloc_state = XE_PAGEFAULT_ALLOC_STATE_FREE;
 	lpf = xe_pagefault_queue_add(pf_queue, pf);
 	if (lpf) {
 		lpf->consumer.next = NULL;
 		lpf->consumer.fault_type_level |= XE_PAGEFAULT_REQUEUE_MASK;
 	}
+	pf->consumer.alloc_state = XE_PAGEFAULT_ALLOC_STATE_FREE;
 
 	return next;
 }
