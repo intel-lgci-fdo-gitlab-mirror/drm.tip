@@ -715,9 +715,10 @@ static void xe_pagefault_queue_work(struct work_struct *w)
 		err = xe_pagefault_service(pf);
 
 		if (err) {
+			xe_pagefault_cache_start_invalidate(cache_start);
+
 			if (!(pf->consumer.access_type & XE_PAGEFAULT_ACCESS_PREFETCH)) {
 				xe_pagefault_save_to_vm(gt_to_xe(gt), pf);
-				xe_pagefault_cache_start_invalidate(cache_start);
 				xe_pagefault_print(pf);
 				xe_log_err_info(pf->gt, PAGEFAULT, err, "Unsuccessful response\n");
 			} else {
