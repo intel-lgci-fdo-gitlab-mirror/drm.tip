@@ -694,16 +694,6 @@ static int xe_eu_stall_stream_enable(struct xe_eu_stall_data_stream *stream)
 	u16 group, instance;
 	int xecore, ret = 0;
 
-	if (XE_GT_WA(gt, 14027054324)) {
-		/* Request the firmware to apply the workaround and wait for an ACK */
-		xe_mmio_write32(&gt->mmio, SWF_SCRATCHPAD(0), REQ_EUSTALL_ENABLE);
-		ret = xe_mmio_wait32(&gt->mmio, SWF_SCRATCHPAD(0), SWF_EUSTALL_MASK,
-				     ACK_EUSTALL_ENABLE, FW_WA_WAIT_TIMEOUT_US, NULL, false);
-		if (ret) {
-			xe_gt_err(gt, "Timeout polling for EU stall enable ACK from firmware\n");
-			return ret;
-		}
-	}
 	for_each_dss_steering(xecore, gt, group, instance) {
 		write_ptr_reg = xe_gt_mcr_unicast_read(gt, XEHPC_EUSTALL_REPORT, group, instance);
 		/* Clear any drop bits set and not cleared in the previous session. */
@@ -753,6 +743,26 @@ static void eu_stall_data_buf_poll_work_fn(struct work_struct *work)
 		queue_delayed_work(gt->eu_stall->buf_ptr_poll_wq,
 				   &stream->buf_poll_work,
 				   msecs_to_jiffies(POLL_PERIOD_MS));
+}
+
+static int xe_eu_stall_apply_was(struct xe_gt *gt)
+{
+	int ret = 0;
+
+	if (XE_GT_WA(gt, 14027054324)) {
+		/* Request the firmware to apply the workaround and wait for an ACK */
+		xe_mmio_write32(&gt->mmio, SWF_SCRATCHPAD(0), REQ_EUSTALL_ENABLE);
+		ret = xe_mmio_wait32(&gt->mmio, SWF_SCRATCHPAD(0), SWF_EUSTALL_MASK,
+				     ACK_EUSTALL_ENABLE, FW_WA_WAIT_TIMEOUT_US, NULL, false);
+		if (ret) {
+			xe_gt_err(gt, "Timeout polling for EU stall enable ACK from firmware\n");
+			return ret;
+		}
+	}
+	if (XE_GT_WA(gt, 22016596838))
+		xe_gt_mcr_multicast_write(gt, ROW_CHICKEN2,
+					  REG_MASKED_FIELD_ENABLE(DISABLE_DOP_GATING));
+	return ret;
 }
 
 static int xe_eu_stall_stream_init(struct xe_eu_stall_data_stream *stream,
@@ -806,9 +816,11 @@ static int xe_eu_stall_stream_init(struct xe_eu_stall_data_stream *stream,
 		ret = -ETIMEDOUT;
 		goto err_fw;
 	}
-	if (XE_GT_WA(gt, 22016596838))
-		xe_gt_mcr_multicast_write(gt, ROW_CHICKEN2,
-					  REG_MASKED_FIELD_ENABLE(DISABLE_DOP_GATING));
+
+	ret = xe_eu_stall_apply_was(gt);
+	if (ret)
+		goto err_fw;
+
 	return 0;
 err_fw:
 	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
@@ -878,6 +890,16 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 
 	cancel_delayed_work_sync(&stream->buf_poll_work);
 
+	return ret;
+}
+
+static void xe_eu_stall_revert_was(struct xe_gt *gt)
+{
+	int ret;
+
+	if (XE_GT_WA(gt, 22016596838))
+		xe_gt_mcr_multicast_write(gt, ROW_CHICKEN2,
+					  REG_MASKED_FIELD_DISABLE(DISABLE_DOP_GATING));
 	if (XE_GT_WA(gt, 14027054324)) {
 		/* Request the firmware to revert the workaround and wait for an ACK */
 		xe_mmio_write32(&gt->mmio, SWF_SCRATCHPAD(0), REQ_EUSTALL_DISABLE);
@@ -886,8 +908,6 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 		if (ret)
 			xe_gt_err(gt, "Timeout polling for EU stall disable ACK from firmware\n");
 	}
-
-	return ret;
 }
 
 static void xe_eu_stall_stream_cleanup(struct xe_eu_stall_data_stream *stream)
@@ -896,9 +916,7 @@ static void xe_eu_stall_stream_cleanup(struct xe_eu_stall_data_stream *stream)
 
 	xe_eu_stall_disable_locked(stream);
 	xe_gt_mcr_multicast_write(gt, XEHPC_EUSTALL_BASE, 0);
-	if (XE_GT_WA(gt, 22016596838))
-		xe_gt_mcr_multicast_write(gt, ROW_CHICKEN2,
-					  REG_MASKED_FIELD_DISABLE(DISABLE_DOP_GATING));
+	xe_eu_stall_revert_was(gt);
 
 	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
 	xe_pm_runtime_put(gt_to_xe(gt));
@@ -1000,6 +1018,7 @@ static int xe_eu_stall_stream_open_locked(struct drm_device *dev,
 	return stream_fd;
 
 err_destroy:
+	xe_eu_stall_revert_was(gt);
 	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
 	xe_pm_runtime_put(gt_to_xe(gt));
 	xe_eu_stall_data_buf_destroy(stream);
