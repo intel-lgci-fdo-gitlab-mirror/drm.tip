@@ -4,6 +4,7 @@
  */
 
 #include <linux/bitfield.h>
+#include <linux/pm_runtime.h>
 
 #include <generated/xe_device_wa_oob.h>
 
@@ -565,6 +566,37 @@ static void ras_usp_aer_init(struct xe_device *xe)
 
 	pci_save_state(usp);
 	dev_dbg(&usp->dev, "Uncorrectable Internal Errors downgraded and unmasked\n");
+}
+
+static void ras_usp_aer_fini(struct xe_device *xe)
+{
+	struct pci_dev *pdev = to_pci_dev(xe->drm.dev);
+	struct pci_dev *usp;
+	u16 aer_cap;
+
+	usp = xe_pci_get_usp_dev(pdev);
+	if (!usp)
+		return;
+
+	/* Resume the USP if it was runtime suspended during cleanup */
+	if (pm_runtime_resume_and_get(&usp->dev) < 0) {
+		dev_warn(&usp->dev, "Failed to resume, AER settings not restored\n");
+		return;
+	}
+
+	aer_cap = pci_find_ext_capability(usp, PCI_EXT_CAP_ID_ERR);
+	if (!aer_cap)
+		goto out_put;
+
+	/* Mask first to avoid a fatal, unmasked error while restoring severity */
+	pci_clear_and_set_config_dword(usp, aer_cap + PCI_ERR_UNCOR_MASK, 0, PCI_ERR_UNC_INTN);
+	pci_clear_and_set_config_dword(usp, aer_cap + PCI_ERR_UNCOR_SEVER, 0, PCI_ERR_UNC_INTN);
+
+	pci_save_state(usp);
+	dev_dbg(&usp->dev, "Uncorrectable Internal Errors restored to fatal and masked\n");
+
+out_put:
+	pm_runtime_put(&usp->dev);
 }
 
 static void ras_send_error_event(struct xe_device *xe, u8 severity, u8 component)
@@ -1511,6 +1543,9 @@ static const struct attribute_group gpu_health_group = {
 static void ras_fini(void *arg)
 {
 	struct xe_device *xe = arg;
+
+	if (IS_ENABLED(CONFIG_PCIEAER))
+		ras_usp_aer_fini(xe);
 
 	xa_destroy(&xe->ras.state.offlined_pages);
 }
