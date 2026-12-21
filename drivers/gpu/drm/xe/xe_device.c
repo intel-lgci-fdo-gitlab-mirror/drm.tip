@@ -742,6 +742,10 @@ int xe_device_probe_early(struct xe_device *xe)
 	if (IS_SRIOV_VF(xe))
 		vf_update_device_info(xe);
 
+	err = xe_soc_remapper_init(xe);
+	if (err)
+		return err;
+
 	/*
 	 * Check for pcode uncore_init status to confirm if the SoC
 	 * initialization is complete. Until done, any MMIO or lmem access from
@@ -995,10 +999,6 @@ int xe_device_probe(struct xe_device *xe)
 
 	/* Allocate and map stolen after potential VRAM resize */
 	err = xe_ttm_stolen_mgr_init(xe);
-	if (err)
-		return err;
-
-	err = xe_soc_remapper_init(xe);
 	if (err)
 		return err;
 
