@@ -1098,12 +1098,6 @@ static int xe_info_init(struct xe_device *xe,
 	xe->info.has_64bit_timestamp = graphics_desc->has_64bit_timestamp;
 	xe->info.has_mem_copy_instr = GRAPHICS_VER(xe) >= 20;
 
-	if (IS_SRIOV_VF(xe)) {
-		xe->info.has_sysctrl = 0;
-		xe->info.has_soc_remapper_sysctrl = 0;
-		xe->info.has_soc_remapper_telem = 0;
-	}
-
 	for_each_remote_tile(tile, xe, id) {
 		int err;
 

@@ -694,6 +694,9 @@ static void vf_update_device_info(struct xe_device *xe)
 	xe->info.skip_pcode = 1;
 	xe->info.has_drm_ras = false;
 	xe->info.has_device_uid = false;
+	xe->info.has_sysctrl = 0;
+	xe->info.has_soc_remapper_sysctrl = 0;
+	xe->info.has_soc_remapper_telem = 0;
 }
 
 static int xe_device_vram_alloc(struct xe_device *xe)
