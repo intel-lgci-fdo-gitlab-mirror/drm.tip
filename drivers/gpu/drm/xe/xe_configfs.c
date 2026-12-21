@@ -163,7 +163,8 @@
  *
  *      # echo 0 > /sys/kernel/config/xe/0000:03:00.0/enable_vram_page_offline
  *
- * This attribute can only be set on CRI before binding to the device.
+ * This attribute can only be set on CRI before binding to the device. It is
+ * ignored on VFs, where page offlining is controlled by the PF.
  *
  * Bad page decay:
  * ---------------
@@ -174,7 +175,8 @@
  *
  *      # echo 3600 > /sys/kernel/config/xe/0000:03:00.0/bad_page_decay_secs
  *
- * This attribute can only be set on CRI before binding to the device.
+ * This attribute can only be set on CRI before binding to the device. It is
+ * ignored on VFs, where page offlining is controlled by the PF.
  *
  * Allowed engines:
  * ----------------

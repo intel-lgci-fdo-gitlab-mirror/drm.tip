@@ -19,6 +19,8 @@
 #include "xe_pm.h"
 #include "xe_printk.h"
 #include "xe_ras.h"
+#include "xe_sriov.h"
+#include "xe_sriov_printk.h"
 #include "xe_survivability_mode.h"
 #include "xe_sysctrl.h"
 #include "xe_sysctrl_event_types.h"
@@ -1557,6 +1559,23 @@ void xe_ras_set_aer_internal_error(struct xe_device *xe)
 	xe->ras.state.aer_internal_error = true;
 }
 
+static bool resolve_enable_vram_page_offline(struct xe_device *xe)
+{
+	/*
+	 * TODO: Replace with xe->info.has_vram_page_offline once the feature flag is
+	 * plumbed through device info.
+	 */
+	if (xe->info.platform != XE_CRESCENTISLAND)
+		return false;
+
+	if (IS_SRIOV_VF(xe)) {
+		xe_sriov_dbg(xe, "page offlining is controlled by the PF, configfs policy is ignored\n");
+		return true;
+	}
+
+	return xe_configfs_get_enable_vram_page_offline(to_pci_dev(xe->drm.dev));
+}
+
 /**
  * xe_ras_init - Initialize Xe RAS
  * @xe: xe device instance
@@ -1570,19 +1589,12 @@ int xe_ras_init(struct xe_device *xe)
 	struct xe_ras_state *state = &xe->ras.state;
 	int ret;
 
-	state->enable_vram_page_offline = true;
+	state->enable_vram_page_offline = resolve_enable_vram_page_offline(xe);
 
 	xe_drm_ras_init(xe);
 
 	if (!xe->info.has_sysctrl)
 		return 0;
-
-	/*
-	 * TODO: Replace with xe->info.has_vram_page_offline once the feature flag is
-	 * plumbed through device info.
-	 */
-	xe->ras.state.enable_vram_page_offline =
-		xe_configfs_get_enable_vram_page_offline(to_pci_dev(xe->drm.dev));
 
 	if (IS_ENABLED(CONFIG_PCIEAER))
 		ras_usp_aer_init(xe);
