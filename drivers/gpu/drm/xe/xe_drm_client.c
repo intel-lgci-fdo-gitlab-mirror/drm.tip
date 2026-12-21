@@ -10,6 +10,7 @@
 #include <linux/slab.h>
 #include <linux/types.h>
 
+#include "xe_any.h"
 #include "xe_assert.h"
 #include "xe_bo.h"
 #include "xe_bo_types.h"
@@ -20,6 +21,7 @@
 #include "xe_hw_engine.h"
 #include "xe_pm.h"
 #include "xe_trace.h"
+#include "xe_wedge.h"
 
 /**
  * DOC: DRM Client usage stats
@@ -404,6 +406,11 @@ static void show_run_ticks(struct drm_printer *p, struct drm_file *file)
  */
 void xe_drm_client_fdinfo(struct drm_printer *p, struct drm_file *file)
 {
+	struct drm_device *dev = file->minor->dev;
+
+	if (xe_wedged(xe_any_to_xe(dev)))
+		return;
+
 	show_meminfo(p, file);
 	show_run_ticks(p, file);
 }
