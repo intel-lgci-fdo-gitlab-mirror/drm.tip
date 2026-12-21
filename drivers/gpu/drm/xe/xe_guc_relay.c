@@ -757,6 +757,11 @@ static void relay_process_incoming_action(struct xe_guc_relay *relay)
 			     guc_hxg_type_to_string(type), txn->rid, txn->remote,
 			     ERR_PTR(ret), 4 * txn->request_len, txn->request_buf + txn->offset);
 
+		if (type == GUC_HXG_TYPE_EVENT) {
+			relay_release_transaction(relay, txn);
+			return;
+		}
+
 		txn->response_len = prepare_error_reply(txn->response_buf + txn->offset,
 							txn->remote ?
 							sanitize_relay_error(error) : error,
