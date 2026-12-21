@@ -687,6 +687,7 @@ static void xe_pagefault_queue_work(struct work_struct *w)
 	unsigned long threshold;
 	u64 cache_start = XE_PAGEFAULT_CACHE_START_INVALID, cache_end = 0;
 	u32 cache_asid = 0;
+	struct xe_tile *cache_tile = NULL;
 
 	/*
 	 * A live VM holds a PM reference, but a torn-down VM does not.
@@ -707,7 +708,8 @@ static void xe_pagefault_queue_work(struct work_struct *w)
 		bool invalidated = false;
 
 		/* Last fault same address, ack immediately */
-		if (xe_pagefault_match(pf, cache_start, cache_end, cache_asid)) {
+		if (gt_to_tile(gt) == cache_tile &&
+		    xe_pagefault_match(pf, cache_start, cache_end, cache_asid)) {
 			xe_gt_stats_incr(gt, XE_GT_STATS_ID_LAST_PAGEFAULT_COUNT, 1);
 			goto ack_fault;
 		}
@@ -731,6 +733,7 @@ static void xe_pagefault_queue_work(struct work_struct *w)
 			cache_start = xe_pagefault_start_addr(pf);
 			cache_end = xe_pagefault_end_addr(pf);
 			cache_asid = asid;
+			cache_tile = gt_to_tile(gt);
 		}
 
 ack_fault:
