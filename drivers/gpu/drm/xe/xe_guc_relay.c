@@ -69,13 +69,13 @@ static struct xe_device *relay_to_xe(struct xe_guc_relay *relay)
 #define relay_notice(relay, msg...)	relay_ratelimit_printk((relay), notice, msg)
 #define relay_debug(relay, msg...)	relay_ratelimit_printk((relay), dbg_verbose, msg)
 
-static int relay_get_totalvfs(struct xe_guc_relay *relay)
+static int relay_get_num_remotes(struct xe_guc_relay *relay)
 {
 	struct xe_device *xe = relay_to_xe(relay);
 	struct pci_dev *pdev = to_pci_dev(xe->drm.dev);
 
-	KUNIT_STATIC_STUB_REDIRECT(relay_get_totalvfs, relay);
-	return IS_SRIOV_VF(xe) ? 0 : pci_sriov_get_totalvfs(pdev);
+	KUNIT_STATIC_STUB_REDIRECT(relay_get_num_remotes, relay);
+	return IS_SRIOV_VF(xe) ? 1 : pci_sriov_get_totalvfs(pdev);
 }
 
 static bool relay_is_ready(struct xe_guc_relay *relay)
@@ -359,7 +359,7 @@ int xe_guc_relay_init(struct xe_guc_relay *relay)
 			     XE_RELAY_DIAG_RATELIMIT_BURST);
 
 	err = mempool_init_kmalloc_pool(&relay->pool, XE_RELAY_MEMPOOL_MIN_NUM +
-					relay_get_totalvfs(relay),
+					relay_get_num_remotes(relay),
 					sizeof(struct relay_transaction));
 	if (err)
 		return err;
@@ -987,7 +987,7 @@ int xe_guc_relay_process_guc2pf(struct xe_guc_relay *relay, const u32 *msg, u32 
 	origin = FIELD_GET(GUC2PF_RELAY_FROM_VF_EVENT_MSG_1_VFID, msg[1]);
 	rid = FIELD_GET(GUC2PF_RELAY_FROM_VF_EVENT_MSG_2_RELAY_ID, msg[2]);
 
-	if (unlikely(origin > relay_get_totalvfs(relay)))
+	if (unlikely(origin > relay_get_num_remotes(relay)))
 		return -ENOENT;
 
 	err = relay_process_msg(relay, origin, rid,
