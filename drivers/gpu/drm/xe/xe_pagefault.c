@@ -146,7 +146,8 @@ static int xe_pagefault_begin(struct drm_exec *exec, struct xe_vma *vma,
 }
 
 static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
-				   struct xe_pagefault *pf, bool atomic)
+				   struct xe_pagefault *pf, bool atomic,
+				   bool retry)
 {
 	struct xe_vm *vm = xe_vma_vm(vma);
 	struct xe_tile *tile = gt_to_tile(gt);
@@ -167,11 +168,13 @@ static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
 		return -EACCES;
 	}
 
-	xe_gt_stats_incr(gt, XE_GT_STATS_ID_VMA_PAGEFAULT_COUNT, 1);
-	xe_gt_stats_incr(gt, XE_GT_STATS_ID_VMA_PAGEFAULT_KB,
-			 xe_vma_size(vma) / SZ_1K);
+	if (!retry) {
+		xe_gt_stats_incr(gt, XE_GT_STATS_ID_VMA_PAGEFAULT_COUNT, 1);
+		xe_gt_stats_incr(gt, XE_GT_STATS_ID_VMA_PAGEFAULT_KB,
+				 xe_vma_size(vma) / SZ_1K);
 
-	trace_xe_vma_pagefault(vma);
+		trace_xe_vma_pagefault(vma);
+	}
 
 	guard(mutex)(&vma->fault_lock);
 
@@ -183,58 +186,52 @@ static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
 		return 0;
 	}
 
-	do {
-		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_NONE);
+	if (xe_vma_is_userptr(vma) &&
+	    xe_vma_userptr_check_repin(to_userptr_vma(vma))) {
+		struct xe_userptr_vma *uvma = to_userptr_vma(vma);
 
-		if (xe_vma_is_userptr(vma) &&
-		    xe_vma_userptr_check_repin(to_userptr_vma(vma))) {
-			struct xe_userptr_vma *uvma = to_userptr_vma(vma);
-
-			err = xe_vma_userptr_pin_pages(uvma);
-			if (err == -EAGAIN) {
-				cond_resched();
-				continue;
-			}
-			if (err) {
+		err = xe_vma_userptr_pin_pages(uvma);
+		if (err) {
+			if (err != -EAGAIN)
 				xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_VMA_USERPTR_PIN);
-				return err;
-			}
+			return err;
+		}
+	}
+
+	/* Lock VM and BOs dma-resv */
+	xe_validation_ctx_init(&ctx, &vm->xe->val, &exec,
+			       (struct xe_val_flags) {});
+	drm_exec_until_all_locked(&exec) {
+		struct xe_bo *bo = xe_vma_bo(vma);
+
+		err = xe_pagefault_begin(&exec, vma, tile->mem.vram,
+					 needs_vram == 1);
+		drm_exec_retry_on_contention(&exec);
+		xe_validation_retry_on_oom(&ctx, &err);
+		if (err) {
+			xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_VMA_VALIDATE);
+			break;
 		}
 
-		/* Lock VM and BOs dma-resv */
-		xe_validation_ctx_init(&ctx, &vm->xe->val, &exec,
-				       (struct xe_val_flags) {});
-		drm_exec_until_all_locked(&exec) {
-			struct xe_bo *bo = xe_vma_bo(vma);
-
-			err = xe_pagefault_begin(&exec, vma, tile->mem.vram,
-						 needs_vram == 1);
-			drm_exec_retry_on_contention(&exec);
+		/* Bind VMA only to the GT that has faulted */
+		trace_xe_vma_pf_bind(vma);
+		xe_vm_set_validation_exec(vm, &exec);
+		fence = xe_vma_rebind(vm, vma, BIT(tile->id));
+		xe_vm_set_validation_exec(vm, NULL);
+		if (IS_ERR(fence)) {
+			err = PTR_ERR(fence);
 			xe_validation_retry_on_oom(&ctx, &err);
-			if (err) {
-				xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_VMA_VALIDATE);
-				break;
-			}
-
-			/* Bind VMA only to the GT that has faulted */
-			trace_xe_vma_pf_bind(vma);
-			xe_vm_set_validation_exec(vm, &exec);
-			fence = xe_vma_rebind(vm, vma, BIT(tile->id));
-			xe_vm_set_validation_exec(vm, NULL);
-			if (IS_ERR(fence)) {
-				err = PTR_ERR(fence);
-				xe_validation_retry_on_oom(&ctx, &err);
+			if (err != -EAGAIN)
 				xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_VMA_REBIND);
-				break;
-			}
-
-			if (bo) {
-				scoped_guard(spinlock, &vm->xe->ttm.lru_lock)
-					xe_bo_bump_lru_locked(bo);
-			}
+			break;
 		}
-		xe_validation_ctx_fini(&ctx);
-	} while (err == -EAGAIN);
+
+		if (bo) {
+			scoped_guard(spinlock, &vm->xe->ttm.lru_lock)
+				xe_bo_bump_lru_locked(bo);
+		}
+	}
+	xe_validation_ctx_fini(&ctx);
 
 	if (!err) {
 		/* Give hint to immediately ack faults */
@@ -280,9 +277,9 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
 	struct xe_gt *gt = pf->gt;
 	struct xe_device *xe = gt_to_xe(gt);
 	struct xe_vm *vm;
-	struct xe_vma *vma = NULL;
+	struct xe_vma *vma;
 	int err;
-	bool atomic;
+	bool atomic, retry = false;
 	u32 asid = FIELD_GET(XE_PAGEFAULT_ASID_MASK, pf->consumer.id);
 
 	/* Producer flagged this fault to be nacked */
@@ -299,6 +296,10 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
 	}
 
 	xe_migrate_ulls_enter(gt_to_tile(gt)->migrate);
+
+retry:
+	vma = NULL;
+	xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_NONE);
 
 	down_read(&vm->lock);
 
@@ -328,9 +329,16 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
 		err = xe_svm_handle_pagefault(vm, vma, pf, gt,
 					      xe_pagefault_addr(pf), atomic);
 	else
-		err = xe_pagefault_handle_vma(gt, vma, pf, atomic);
+		err = xe_pagefault_handle_vma(gt, vma, pf, atomic, retry);
 
 unlock_vm:
+	if (err == -EAGAIN) {
+		up_read(&vm->lock);
+		retry = true;
+		cond_resched();
+		goto retry;
+	}
+
 	if (err)
 		trace_xe_pagefault_fail(xe, vm, vma, asid,
 					xe_pagefault_addr(pf),
