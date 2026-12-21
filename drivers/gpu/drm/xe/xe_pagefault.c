@@ -319,7 +319,8 @@ retry:
 	}
 
 	if (xe_vma_read_only(vma) &&
-	    pf->consumer.access_type != XE_PAGEFAULT_ACCESS_TYPE_READ) {
+	    FIELD_GET(XE_PAGEFAULT_ACCESS_TYPE_MASK,
+		      pf->consumer.access_type) != XE_PAGEFAULT_ACCESS_TYPE_READ) {
 		err = -EPERM;
 		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_READ_ONLY_VIOLATION);
 		goto unlock_vm;
