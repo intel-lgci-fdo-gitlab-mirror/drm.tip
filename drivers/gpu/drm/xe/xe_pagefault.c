@@ -4,6 +4,8 @@
  */
 
 #include <linux/circ_buf.h>
+#include <linux/device.h>
+#include <linux/workqueue.h>
 
 #include <drm/drm_exec.h>
 #include <drm/drm_managed.h>
@@ -772,7 +774,8 @@ ack_fault:
 		ops->ack_fault_end(private);
 
 		if (time_after(jiffies, threshold)) {
-			queue_work(xe->usm.pagefault_wq, w);
+			queue_work_node(dev_to_node(xe->drm.dev),
+					xe->usm.pagefault_wq, w);
 			break;
 		}
 	}
@@ -975,8 +978,8 @@ int xe_pagefault_handler(struct xe_device *xe, struct xe_pagefault *pf)
 	} else {
 		int work_index = xe_pagefault_work_index(xe);
 
-		queue_work(xe->usm.pagefault_wq,
-			   &xe->usm.pf_workers[work_index].work);
+		queue_work_node(dev_to_node(xe->drm.dev), xe->usm.pagefault_wq,
+				&xe->usm.pf_workers[work_index].work);
 	}
 
 	return 0;

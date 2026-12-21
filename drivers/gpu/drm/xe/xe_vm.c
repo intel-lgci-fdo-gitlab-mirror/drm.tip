@@ -3385,7 +3385,8 @@ static int prefetch_ranges(struct xe_vm *vm, struct xe_vma_ops *vops,
 			if (thread->err)
 				return thread->err;
 		} else {
-			queue_work(vm->xe->usm.prefetch_wq, &thread->work);
+			queue_work_node(dev_to_node(vm->xe->drm.dev),
+					vm->xe->usm.prefetch_wq, &thread->work);
 		}
 	}
 
