@@ -27,6 +27,7 @@
 #define XE_CPER_VALID_SIG_ID		0x0004
 #define XE_CPER_VALID_PCI_BDF		0x0008
 #define XE_CPER_VALID_DRV_VERSION	0x0010
+#define XE_CPER_VALID_FW_ID		0x0020
 
 /*
  * Intel CPER GUID Namespace — RFC 9562 UUIDv5 (SHA-1 name-based)
@@ -103,8 +104,10 @@ struct xe_cper_intel_hdr {
 	char pci_bdf[16];
 	/** @drv_version: Driver source version string (THIS_MODULE->srcversion) */
 	char drv_version[25];
+	/** @fw_id: IFWI version string */
+	char fw_id[256];
 	/** @reserved: Reserved for future use, must be zero */
-	u8 reserved[258];
+	u16 reserved;
 	/** @einfo_size: Size of xe_cper_intel_info */
 	u16 einfo_size;
 	/** @reserved1: Reserved for future use, must be zero */

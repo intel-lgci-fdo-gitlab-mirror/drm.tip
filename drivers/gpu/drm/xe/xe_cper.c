@@ -133,6 +133,12 @@ static void cper_init_intel_hdr(struct xe_device *xe, const union xe_cper_error_
 		ihdr->validation_bits |= XE_CPER_VALID_DRV_VERSION;
 	}
 #endif
+
+	if (xe->info.has_fw_ver) {
+		snprintf(ihdr->fw_id, sizeof(ihdr->fw_id), "%016llx-%08x",
+			 xe->fw_code_ver, xe->fw_data_ver);
+		ihdr->validation_bits |= XE_CPER_VALID_FW_ID;
+	}
 }
 
 static void cper_init_record_hdr(struct xe_device *xe, u8 severity,
