@@ -184,6 +184,8 @@ struct xe_device {
 		u8 has_fixed_vram_channels:1;
 		/** @info.has_flat_ccs: Whether flat CCS metadata is used */
 		u8 has_flat_ccs:1;
+		/** @info.has_fw_ver: Device has firmware version information */
+		u8 has_fw_ver:1;
 		/** @info.has_gsc_nvm: Device has gsc non-volatile memory */
 		u8 has_gsc_nvm:1;
 		/** @info.has_heci_cscfi: device has heci cscfi */
@@ -270,6 +272,10 @@ struct xe_device {
 
 	/** @device_uid: unique 64-bit GPU SOC identifier */
 	u64 device_uid;
+	/** @fw_code_ver: IFWI firmware code version */
+	u64 fw_code_ver;
+	/** @fw_data_ver: IFWI firmware data version */
+	u32 fw_data_ver;
 
 	/** @survivability: survivability information for device */
 	struct xe_survivability survivability;

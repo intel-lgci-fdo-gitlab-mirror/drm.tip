@@ -494,6 +494,7 @@ static const struct xe_device_desc cri_desc = {
 	.has_driver_cper = true,
 	.has_drm_ras = true,
 	.has_flat_ccs = false,
+	.has_fw_ver = true,
 	.has_gsc_nvm = 1,
 	.has_i2c = true,
 	.has_mbx_power_limits = true,
@@ -832,6 +833,7 @@ static int xe_info_init_early(struct xe_device *xe,
 	xe->info.has_fixed_vram_channels = desc->has_fixed_vram_channels;
 	/* runtime fusing may force flat_ccs to disabled later */
 	xe->info.has_flat_ccs = desc->has_flat_ccs;
+	xe->info.has_fw_ver = desc->has_fw_ver;
 	xe->info.has_mbx_power_limits = desc->has_mbx_power_limits;
 	xe->info.has_mbx_thermal_info = desc->has_mbx_thermal_info;
 	xe->info.has_gsc_nvm = desc->has_gsc_nvm;

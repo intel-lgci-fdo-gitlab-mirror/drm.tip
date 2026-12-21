@@ -24,6 +24,7 @@
 #include "display/xe_display.h"
 #include "instructions/xe_gpu_commands.h"
 #include "regs/xe_gt_regs.h"
+#include "regs/xe_pmt.h"
 #include "regs/xe_regs.h"
 #include "xe_bo.h"
 #include "xe_bo_evict.h"
@@ -686,6 +687,7 @@ static void vf_update_device_info(struct xe_device *xe)
 	xe_assert(xe, IS_SRIOV_VF(xe));
 	/* disable features that are not available/applicable to VFs */
 	xe->info.probe_display = 0;
+	xe->info.has_fw_ver = 0;
 	xe->info.has_heci_cscfi = 0;
 	xe->info.has_heci_gscfi = 0;
 	xe->info.has_i2c = 0;
@@ -712,6 +714,45 @@ static int xe_device_vram_alloc(struct xe_device *xe)
 
 	xe->mem.vram = vram;
 	return 0;
+}
+
+static void get_ifwi_ver(struct xe_device *xe)
+{
+	struct xe_mmio *mmio = xe_root_tile_mmio(xe);
+
+	xe_assert(xe, xe->info.has_soc_remapper_telem);
+
+	xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_OOBMSM);
+	xe->fw_code_ver = xe_mmio_read64_2x32(mmio, IFWI_FW_CODE_VER);
+	xe->fw_data_ver = xe_mmio_read32(mmio, IFWI_FW_DATA_VER);
+	xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
+}
+
+static void probe_uid_fw_info(struct xe_device *xe)
+{
+	char buf[128];
+	int len = 0;
+
+	if (xe->info.has_device_uid) {
+		xe->device_uid = xe_mmio_read64_2x32(xe_root_tile_mmio(xe), CRI_DEVICE_UID);
+		len += scnprintf(buf + len, sizeof(buf) - len, "device_uid=%016llx ",
+				 xe->device_uid);
+	}
+
+	if (xe->info.has_fw_ver) {
+		get_ifwi_ver(xe);
+		len += scnprintf(buf + len, sizeof(buf) - len, "fw_ver=%016llx-%08x ",
+				 xe->fw_code_ver, xe->fw_data_ver);
+	}
+
+#ifdef MODULE
+	if (THIS_MODULE->srcversion)
+		len += scnprintf(buf + len, sizeof(buf) - len, "driver_ver=%s ",
+				 THIS_MODULE->srcversion);
+#endif
+
+	if (len)
+		xe_info(xe, "%s\n", buf);
 }
 
 /**
@@ -745,6 +786,8 @@ int xe_device_probe_early(struct xe_device *xe)
 	err = xe_soc_remapper_init(xe);
 	if (err)
 		return err;
+
+	probe_uid_fw_info(xe);
 
 	/*
 	 * Check for pcode uncore_init status to confirm if the SoC
@@ -908,12 +951,6 @@ static int xe_debug_page_size_alloc_ctrl_init(struct xe_device *xe)
 }
 #endif
 
-static void xe_uid_probe(struct xe_device *xe)
-{
-	if (xe->info.has_device_uid)
-		xe->device_uid = xe_mmio_read64_2x32(xe_root_tile_mmio(xe), CRI_DEVICE_UID);
-}
-
 static void xe_device_force_wake_stop(struct xe_device *xe)
 {
 	struct xe_gt *gt;
@@ -929,8 +966,6 @@ int xe_device_probe(struct xe_device *xe)
 	struct xe_gt *gt;
 	int err;
 	u8 id;
-
-	xe_uid_probe(xe);
 
 	err = xe_pat_init_early(xe);
 	if (err)

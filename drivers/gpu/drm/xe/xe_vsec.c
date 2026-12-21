@@ -176,9 +176,7 @@ static struct intel_vsec_platform_info xe_vsec_info[] = {
 #define BMG_OOBMSM_0_WATCHER_OFFSET	0x18D8
 #define BMG_OOBMSM_1_TELEMETRY_OFFSET	0x1000
 
-#define CRI_IDX_TELEM_DISCOVERY		0x00
 #define CRI_IDX_TELEM_PUNIT		0x01
-#define CRI_IDX_TELEM_OOBMSM		0x02
 #define CRI_IDX_CRASHLOG_PUNIT		0x03
 #define CRI_IDX_WATCHER_OOBMSM		0x03  /* PUNIT and OOBMSM share this index */
 #define CRI_IDX_CRASHLOG_OOBMSM		0x04

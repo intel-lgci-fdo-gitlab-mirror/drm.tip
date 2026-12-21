@@ -66,4 +66,7 @@
 
 #define PVC_RP_STATE_CAP			XE_REG(0x281014)
 
+#define IFWI_FW_CODE_VER			XE_REG(0x361614)
+#define IFWI_FW_DATA_VER			XE_REG(0x36161c)
+
 #endif
