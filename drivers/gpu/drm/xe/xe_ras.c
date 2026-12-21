@@ -323,7 +323,7 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 
 	if (!IS_ALIGNED(page_address, XE_PAGE_SIZE)) {
 		xe_err(xe, "[RAS]: Unaligned page address: 0x%llx\n", page_address);
-		return -EINVAL;
+		return 0;
 	}
 
 	/* Suppress reports for already hard-offlined pages */
@@ -382,7 +382,8 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
  notify:
 	if (notify_fw) {
 		ret = send_page_offline_cmd(xe, page_address, action);
-		if (ret)
+		/* Other sysctrl failures are logged but not actionable */
+		if (ret == -ENOSPC)
 			return ret;
 	}
 
@@ -683,7 +684,23 @@ static u8 handle_soc_internal_errors(struct xe_device *xe, struct xe_ras_error_a
 	return XE_RAS_RECOVERY_ACTION_RESET;
 }
 
-static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+static void ras_bus_reset_or_wedge(struct xe_device *xe)
+{
+	struct pci_dev *usp = xe_pci_get_usp_dev(to_pci_dev(xe->drm.dev));
+
+	if (!IS_DGFX(xe) || xe->info.probe_display)
+		goto wedge;
+
+	/* Trigger SBR from the root port/switch above USP */
+	if (usp && !pci_reset_bus(usp))
+		return;
+
+wedge:
+	xe_wedge_declare(xe, DRM_WEDGE_RECOVERY_BUS_RESET);
+}
+
+static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr,
+				      bool *reset_required)
 {
 	struct xe_ras_memory_error *info = (void *)arr->details;
 	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
@@ -732,12 +749,10 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 			xe_wedge_declare(xe, 0);
 			return XE_RAS_RECOVERY_ACTION_DISCONNECT;
 		}
-		/*
-		 * Wedge the device with a bus reset for errors that require SBR to recover.
-		 * TODO: Trigger SBR using pci_reset_bus
-		 */
+
+		/* Page cannot be offlined, needs SBR to recover */
 		if (ret) {
-			xe_wedge_declare(xe, DRM_WEDGE_RECOVERY_BUS_RESET);
+			*reset_required = true;
 			return XE_RAS_RECOVERY_ACTION_RESET;
 		}
 		break;
@@ -887,6 +902,7 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 	enum xe_ras_recovery_action final_action;
 	u32 remaining = XE_SYSCTRL_FLOOD_LIMIT;
 	struct xe_ras_get_soc_error response;
+	bool reset_required = false;
 	u8 sent = 0;
 	size_t rlen;
 	int ret;
@@ -959,7 +975,7 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 				action = handle_soc_internal_errors(xe, arr);
 				break;
 			case XE_RAS_COMP_DEVICE_MEMORY:
-				action = handle_device_memory_errors(xe, arr);
+				action = handle_device_memory_errors(xe, arr, &reset_required);
 				break;
 			case XE_RAS_COMP_PCIE:
 				action = handle_pcie_errors(xe, arr);
@@ -988,10 +1004,16 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 
 	} while (response.additional_errors);
 
-	return final_action;
+	goto out;
 
 err:
-	return XE_RAS_RECOVERY_ACTION_RESET;
+	final_action = XE_RAS_RECOVERY_ACTION_RESET;
+out:
+	/* Reset once, after all pending errors are drained from firmware */
+	if (reset_required)
+		ras_bus_reset_or_wedge(xe);
+
+	return final_action;
 }
 
 /**
