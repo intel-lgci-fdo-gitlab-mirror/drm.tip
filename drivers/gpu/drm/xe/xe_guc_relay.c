@@ -806,6 +806,33 @@ static void relays_worker_fn(struct work_struct *w)
 		relay_kick_worker(relay);
 }
 
+/**
+ * xe_guc_relay_disable - Stop handling incoming relay actions
+ * @relay: the &xe_guc_relay
+ *
+ * Disable the relay worker, wait for it to finish, and release all pending
+ * incoming transactions. The worker can't be kicked again, and any new
+ * incoming actions are dropped.
+ *
+ * Must be called before releasing any resources used by the action handlers.
+ */
+void xe_guc_relay_disable(struct xe_guc_relay *relay)
+{
+	struct relay_transaction *txn;
+
+	if (!relay_is_ready(relay))
+		return;
+
+	spin_lock(&relay->lock);
+	relay->drop_incoming = true;
+	spin_unlock(&relay->lock);
+
+	disable_work_sync(&relay->worker);
+
+	while ((txn = relay_dequeue_transaction(relay)))
+		relay_release_transaction(relay, txn);
+}
+
 static int relay_queue_action_msg(struct xe_guc_relay *relay, u32 origin, u32 rid,
 				  const u32 *msg, u32 len)
 {
@@ -816,6 +843,11 @@ static int relay_queue_action_msg(struct xe_guc_relay *relay, u32 origin, u32 ri
 		return PTR_ERR(txn);
 
 	spin_lock(&relay->lock);
+	if (unlikely(relay->drop_incoming)) {
+		spin_unlock(&relay->lock);
+		relay_release_transaction(relay, txn);
+		return 0;
+	}
 	list_add_tail(&txn->link, &relay->incoming_actions);
 	spin_unlock(&relay->lock);
 

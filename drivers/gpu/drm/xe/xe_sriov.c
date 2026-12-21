@@ -12,6 +12,7 @@
 #include "xe_assert.h"
 #include "xe_device.h"
 #include "xe_gt_sriov_vf.h"
+#include "xe_guc_relay.h"
 #include "xe_mmio.h"
 #include "xe_sriov.h"
 #include "xe_sriov_pf.h"
@@ -160,6 +161,16 @@ const char *xe_sriov_function_name(unsigned int n, char *buf, size_t size)
 	return buf;
 }
 
+static void fini_relays(void *arg)
+{
+	struct xe_device *xe = arg;
+	struct xe_gt *gt;
+	unsigned int id;
+
+	for_each_gt(gt, xe, id)
+		xe_guc_relay_disable(&gt->uc.guc.relay);
+}
+
 /**
  * xe_sriov_init_late() - SR-IOV late initialization functions.
  * @xe: the &xe_device to initialize
@@ -168,12 +179,20 @@ const char *xe_sriov_function_name(unsigned int n, char *buf, size_t size)
  */
 int xe_sriov_init_late(struct xe_device *xe)
 {
-	if (IS_SRIOV_PF(xe))
-		return xe_sriov_pf_init_late(xe);
-	if (IS_SRIOV_VF(xe))
-		return xe_sriov_vf_init_late(xe);
+	int err;
 
-	return 0;
+	if (!IS_SRIOV(xe))
+		return 0;
+
+	if (IS_SRIOV_PF(xe))
+		err = xe_sriov_pf_init_late(xe);
+	else
+		err = xe_sriov_vf_init_late(xe);
+	if (err)
+		return err;
+
+	/* Stop handling incoming relay actions before the GuC and GT teardown */
+	return devm_add_action_or_reset(xe->drm.dev, fini_relays, xe);
 }
 
 /**

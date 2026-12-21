@@ -27,6 +27,9 @@ struct xe_guc_relay {
 	/** @incoming_actions: list of incoming relay action messages to process. */
 	struct list_head incoming_actions;
 
+	/** @drop_incoming: if set, incoming action messages are dropped instead of queued. */
+	bool drop_incoming;
+
 	/** @pool: pool of the relay message buffers. */
 	mempool_t pool;
 
