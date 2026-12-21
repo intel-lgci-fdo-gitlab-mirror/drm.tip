@@ -694,15 +694,6 @@ static int xe_eu_stall_stream_enable(struct xe_eu_stall_data_stream *stream)
 	u16 group, instance;
 	int xecore, ret = 0;
 
-	/* Take runtime pm ref and forcewake to disable RC6 */
-	xe_pm_runtime_get(gt_to_xe(gt));
-	stream->fw_ref = xe_force_wake_get(gt_to_fw(gt), XE_FW_RENDER);
-	if (!xe_force_wake_ref_has_domain(stream->fw_ref, XE_FW_RENDER)) {
-		xe_gt_err(gt, "Failed to get RENDER forcewake\n");
-		xe_pm_runtime_put(gt_to_xe(gt));
-		return -ETIMEDOUT;
-	}
-
 	if (XE_GT_WA(gt, 14027054324)) {
 		/* Request the firmware to apply the workaround and wait for an ACK */
 		xe_mmio_write32(&gt->mmio, SWF_SCRATCHPAD(0), REQ_EUSTALL_ENABLE);
@@ -710,8 +701,6 @@ static int xe_eu_stall_stream_enable(struct xe_eu_stall_data_stream *stream)
 				     ACK_EUSTALL_ENABLE, FW_WA_WAIT_TIMEOUT_US, NULL, false);
 		if (ret) {
 			xe_gt_err(gt, "Timeout polling for EU stall enable ACK from firmware\n");
-			xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
-			xe_pm_runtime_put(gt_to_xe(gt));
 			return ret;
 		}
 	}
@@ -812,7 +801,22 @@ static int xe_eu_stall_stream_init(struct xe_eu_stall_data_stream *stream,
 		vaddr_offset = xecore * stream->per_xecore_buf_size;
 		xecore_buf->vaddr = stream->bo->vmap.vaddr + vaddr_offset;
 	}
+
+	/* Take runtime pm ref and forcewake to disable RC6 */
+	xe_pm_runtime_get(gt_to_xe(gt));
+	stream->fw_ref = xe_force_wake_get(gt_to_fw(gt), XE_FW_RENDER);
+	if (!xe_force_wake_ref_has_domain(stream->fw_ref, XE_FW_RENDER)) {
+		xe_gt_err(gt, "Failed to get RENDER forcewake\n");
+		ret = -ETIMEDOUT;
+		goto err_fw;
+	}
 	return 0;
+err_fw:
+	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
+	xe_pm_runtime_put(gt_to_xe(gt));
+	xe_eu_stall_data_buf_destroy(stream);
+
+	return ret;
 }
 
 static __poll_t xe_eu_stall_stream_poll_locked(struct xe_eu_stall_data_stream *stream,
@@ -871,7 +875,7 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 
 	stream->enabled = false;
 
-	xe_gt_mcr_multicast_write(gt, XEHPC_EUSTALL_BASE, 0);
+	xe_gt_mcr_multicast_rmw(gt, XEHPC_EUSTALL_BASE, XEHPC_EUSTALL_BASE_ENABLE_SAMPLING, 0);
 
 	cancel_delayed_work_sync(&stream->buf_poll_work);
 
@@ -887,10 +891,21 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 			xe_gt_err(gt, "Timeout polling for EU stall disable ACK from firmware\n");
 	}
 
+	return ret;
+}
+
+static void xe_eu_stall_stream_cleanup(struct xe_eu_stall_data_stream *stream)
+{
+	struct xe_gt *gt = stream->gt;
+
+	xe_eu_stall_disable_locked(stream);
+	xe_gt_mcr_multicast_write(gt, XEHPC_EUSTALL_BASE, 0);
+
 	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
 	xe_pm_runtime_put(gt_to_xe(gt));
 
-	return ret;
+	xe_eu_stall_data_buf_destroy(stream);
+	xe_eu_stall_stream_free(stream);
 }
 
 static long xe_eu_stall_stream_ioctl_locked(struct xe_eu_stall_data_stream *stream,
@@ -925,9 +940,7 @@ static int xe_eu_stall_stream_close(struct inode *inode, struct file *file)
 	struct xe_gt *gt = stream->gt;
 
 	mutex_lock(&gt->eu_stall->stream_lock);
-	xe_eu_stall_disable_locked(stream);
-	xe_eu_stall_data_buf_destroy(stream);
-	xe_eu_stall_stream_free(stream);
+	xe_eu_stall_stream_cleanup(stream);
 	mutex_unlock(&gt->eu_stall->stream_lock);
 
 	drm_dev_put(&gt->tile->xe->drm);
@@ -988,6 +1001,8 @@ static int xe_eu_stall_stream_open_locked(struct drm_device *dev,
 	return stream_fd;
 
 err_destroy:
+	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
+	xe_pm_runtime_put(gt_to_xe(gt));
 	xe_eu_stall_data_buf_destroy(stream);
 err_free:
 	xe_eu_stall_stream_free(stream);
