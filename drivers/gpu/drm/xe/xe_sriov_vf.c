@@ -176,6 +176,24 @@
  */
 
 /**
+ * xe_sriov_vf_is_negotiated() - Check if the VF/PF ABI version is supported.
+ * @xe: the &xe_device
+ * @major: the major version of the VF/PF ABI
+ * @minor: the minor version of the VF/PF ABI
+ *
+ * This function is for VF use only.
+ *
+ * Return: true if the negotiated VF/PF ABI version supports @major.@minor.
+ */
+bool xe_sriov_vf_is_negotiated(struct xe_device *xe, u16 major, u16 minor)
+{
+	xe_assert(xe, IS_SRIOV_VF(xe));
+
+	return major == xe->sriov.vf.pf_version.major &&
+	       minor <= xe->sriov.vf.pf_version.minor;
+}
+
+/**
  * xe_sriov_vf_migration_supported - Report whether SR-IOV VF migration is
  * supported or not.
  * @xe: the &xe_device to check
