@@ -34,6 +34,7 @@
 #define RELAY_TIMEOUT_MSEC	(2500)
 
 static void relays_worker_fn(struct work_struct *w);
+static void __fini_relay_worker(void *arg);
 
 static struct xe_guc *relay_to_guc(struct xe_guc_relay *relay)
 {
@@ -366,7 +367,11 @@ int xe_guc_relay_init(struct xe_guc_relay *relay)
 
 	relay_debug(relay, "using mempool with %d elements\n", relay->pool.min_nr);
 
-	return drmm_add_action_or_reset(&xe->drm, __fini_relay, relay);
+	err = drmm_add_action_or_reset(&xe->drm, __fini_relay, relay);
+	if (err)
+		return err;
+
+	return devm_add_action_or_reset(xe->drm.dev, __fini_relay_worker, relay);
 }
 ALLOW_ERROR_INJECTION(xe_guc_relay_init, ERRNO); /* See xe_pci_probe() */
 
@@ -804,6 +809,21 @@ static void relays_worker_fn(struct work_struct *w)
 
 	if (relay_needs_worker(relay))
 		relay_kick_worker(relay);
+}
+
+static void __fini_relay_worker(void *arg)
+{
+	struct xe_guc_relay *relay = arg;
+	struct relay_transaction *txn;
+
+	/*
+	 * The CT's devm action is registered later and thus runs earlier, so the
+	 * CT is already stopped and no new incoming actions can be queued.
+	 */
+	disable_work_sync(&relay->worker);
+
+	while ((txn = relay_dequeue_transaction(relay)))
+		relay_release_transaction(relay, txn);
 }
 
 static int relay_queue_action_msg(struct xe_guc_relay *relay, u32 origin, u32 rid,
