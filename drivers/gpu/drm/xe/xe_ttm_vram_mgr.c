@@ -495,6 +495,14 @@ static void xe_ttm_vram_mgr_fini(struct drm_device *dev, void *arg)
 	ttm_set_driver_manager(&xe->ttm, mgr->mem_type, NULL);
 }
 
+static u32 resolve_bad_page_decay_secs(struct xe_device *xe)
+{
+	if (!xe_device_has_vram_page_offline(xe) || IS_SRIOV_VF(xe))
+		return 0;
+
+	return xe_configfs_get_bad_page_decay_secs(to_pci_dev(xe->drm.dev));
+}
+
 int __xe_ttm_vram_mgr_init(struct xe_device *xe, struct xe_ttm_vram_mgr *mgr,
 			   u32 mem_type, u64 size, u64 io_size,
 			   u64 default_page_size)
@@ -513,7 +521,7 @@ int __xe_ttm_vram_mgr_init(struct xe_device *xe, struct xe_ttm_vram_mgr *mgr,
 	INIT_LIST_HEAD(&mgr->offlined_pages);
 	INIT_LIST_HEAD(&mgr->queued_pages);
 	INIT_DELAYED_WORK(&mgr->decay_gc_work, xe_ttm_vram_decay_gc_worker);
-	decay_secs = xe_configfs_get_bad_page_decay_secs(to_pci_dev(xe->drm.dev));
+	decay_secs = resolve_bad_page_decay_secs(xe);
 	/* secs_to_jiffies() multiplies in u32 and would overflow */
 	mgr->decay_interval_jiffies = (unsigned long)decay_secs * HZ;
 	mgr->default_page_size = default_page_size;
