@@ -20,6 +20,7 @@
 #include "xe_hw_engine.h"
 #include "xe_pm.h"
 #include "xe_trace.h"
+#include "xe_wedge.h"
 
 /**
  * DOC: DRM Client usage stats
@@ -404,6 +405,11 @@ static void show_run_ticks(struct drm_printer *p, struct drm_file *file)
  */
 void xe_drm_client_fdinfo(struct drm_printer *p, struct drm_file *file)
 {
+	struct xe_file *xef = file->driver_priv;
+
+	if (xe_wedged(xef->xe))
+		return;
+
 	show_meminfo(p, file);
 	show_run_ticks(p, file);
 }
