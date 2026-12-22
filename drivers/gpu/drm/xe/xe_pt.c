@@ -2215,6 +2215,18 @@ static int bind_op_prepare(struct xe_vm *vm, struct xe_tile *tile,
 	return err;
 }
 
+/*
+ * SVM range pages can be changed by any thread holding the range lock (e.g. a
+ * page fault calling get_pages), so the range must be stable via either
+ * vm->lock in write mode or the range lock.
+ */
+static void xe_pt_assert_range_stable(struct xe_vm *vm,
+				      struct xe_svm_range *range)
+{
+	lockdep_assert(lockdep_is_held_type(&vm->lock, 0) ||
+		       lockdep_is_held(&range->lock));
+}
+
 static int bind_range_prepare(struct xe_vm *vm, struct xe_tile *tile,
 			      struct xe_vm_pgtable_update_ops *pt_update_ops,
 			      struct xe_vma *vma, struct xe_svm_range *range)
@@ -2223,6 +2235,7 @@ static int bind_range_prepare(struct xe_vm *vm, struct xe_tile *tile,
 		to_current_pt_op(pt_update_ops);
 	int err;
 
+	xe_pt_assert_range_stable(vm, range);
 	xe_tile_assert(tile, xe_vma_is_cpu_addr_mirror(vma));
 
 	vm_dbg(&xe_vma_vm(vma)->xe->drm,
@@ -2344,6 +2357,8 @@ static int unbind_range_prepare(struct xe_vm *vm,
 {
 	struct xe_vm_pgtable_update_op *pt_op =
 		to_current_pt_op(pt_update_ops);
+
+	xe_pt_assert_range_stable(vm, range);
 
 	if (!(range->tile_present & BIT(tile->id)))
 		return 0;

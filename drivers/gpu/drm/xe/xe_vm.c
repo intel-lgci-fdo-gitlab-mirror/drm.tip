@@ -3283,8 +3283,46 @@ struct prefetch_thread {
 	struct xe_vma *vma;
 	struct xe_svm_range *svm_range;
 	struct drm_pagemap *dpagemap;
+	u8 tile_mask;
+	bool bind;
 	int err;
 };
+
+static int prefetch_range_bind(struct xe_vm *vm, struct xe_vma *vma,
+			       struct xe_svm_range *svm_range, u8 tile_mask)
+{
+	struct xe_validation_ctx vctx;
+	struct drm_exec exec;
+	struct dma_fence *fence;
+	int err = 0;
+
+	lockdep_assert_held(&svm_range->lock);
+
+	xe_validation_guard(&vctx, &vm->xe->val, &exec, (struct xe_val_flags) {}, err) {
+		err = xe_vm_drm_exec_lock(vm, &exec);
+		drm_exec_retry_on_contention(&exec);
+		if (err)
+			break;
+
+		xe_vm_set_validation_exec(vm, &exec);
+		fence = xe_vm_range_rebind(vm, vma, svm_range, tile_mask);
+		xe_vm_set_validation_exec(vm, NULL);
+		if (IS_ERR(fence)) {
+			drm_exec_retry_on_contention(&exec);
+			err = PTR_ERR(fence);
+			xe_validation_retry_on_oom(&vctx, &err);
+			break;
+		}
+	}
+	if (err)
+		return err;
+
+	/* Wait under the range lock so the pages can't change underneath us */
+	dma_fence_wait(fence, false);
+	dma_fence_put(fence);
+
+	return 0;
+}
 
 static void prefetch_thread_func(struct prefetch_thread *thread)
 {
@@ -3336,14 +3374,39 @@ static void prefetch_thread_func(struct prefetch_thread *thread)
 		return;
 	}
 	xe_svm_range_debug(svm_range, "PREFETCH - RANGE GET PAGES DONE");
+
+	if (!thread->bind)
+		return;
+
+	err = prefetch_range_bind(vm, vma, svm_range, thread->tile_mask);
+	if (err) {
+		drm_dbg(&vm->xe->drm, "Bind failed, asid=%u, gpusvm=%p, errno=%pe\n",
+			vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
+		/*
+		 * Don't tell user space to retry, rather let page faults fixup
+		 * the pages.
+		 */
+		if (err == -EAGAIN)
+			err = -ENODATA;
+		thread->err = err;
+		return;
+	}
+	xe_svm_range_debug(svm_range, "PREFETCH - RANGE BIND DONE");
 }
 
 static void prefetch_work_func(struct work_struct *w)
 {
 	struct prefetch_thread *thread =
 		container_of(w, struct prefetch_thread, work);
+	struct xe_vm *vm __maybe_unused = xe_vma_vm(thread->vma);
 
+	/*
+	 * The IOCTL thread holds vm->lock in read mode on our behalf and waits
+	 * for this work via flush_work(), annotate this for lockdep.
+	 */
+	rwsem_acquire_read(&vm->lock.dep_map, 0, 1, _THIS_IP_);
 	prefetch_thread_func(thread);
+	rwsem_release(&vm->lock.dep_map, _THIS_IP_);
 }
 
 static int prefetch_ranges(struct xe_vm *vm, struct xe_vma_ops *vops,
@@ -3357,10 +3420,17 @@ static int prefetch_ranges(struct xe_vm *vm, struct xe_vma_ops *vops,
 	struct prefetch_thread stack_thread, *thread, *prefetches;
 	unsigned long i;
 	int err = 0, idx = 0;
-	bool skip_threads;
+	bool skip_threads, bind;
 
 	if (!xe_vma_is_cpu_addr_mirror(vma))
 		return 0;
+
+	/*
+	 * If vm->lock is held in read mode, page faults can race with us and
+	 * call get_pages on the same ranges, so the bind must be done under
+	 * the range lock rather than later in the pipeline.
+	 */
+	bind = vops->flags & XE_VMA_OPS_FLAG_DOWNGRADE_LOCK;
 
 	ctx.read_only = xe_vma_read_only(vma);
 	ctx.devmem_possible = devmem_possible;
@@ -3392,6 +3462,8 @@ static int prefetch_ranges(struct xe_vm *vm, struct xe_vma_ops *vops,
 		thread->vma = vma;
 		thread->svm_range = svm_range;
 		thread->dpagemap = dpagemap;
+		thread->tile_mask = op->tile_mask;
+		thread->bind = bind;
 		thread->err = 0;
 
 		if (skip_threads) {
@@ -3412,6 +3484,19 @@ static int prefetch_ranges(struct xe_vm *vm, struct xe_vma_ops *vops,
 				err = thread->err;
 		}
 		kvfree(prefetches);
+	}
+
+	/*
+	 * Ranges are bound, drop them and their PT op accounting so the IOCTL
+	 * bind step skips them. If no PT ops remain, ops_execute() returns
+	 * -ENODATA and the IOCTL signals syncs via vm_bind_ioctl_signal_fences(),
+	 * preserving in-fence and bind queue ordering.
+	 */
+	if (!err && bind) {
+		xe_vma_ops_incr_pt_update_ops(vops, op->tile_mask,
+					      -(int)op->prefetch_range.ranges_count);
+		xe_vma_svm_prefetch_ranges_fini(op);
+		op->prefetch_range.ranges_count = 0;
 	}
 
 	return err;
