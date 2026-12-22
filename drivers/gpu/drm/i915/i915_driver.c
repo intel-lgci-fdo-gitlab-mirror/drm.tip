@@ -54,6 +54,7 @@
 #include "display/i9xx_display_sr.h"
 #include "display/intel_cdclk.h"
 #include "display/intel_crtc.h"
+#include "display/intel_ddi_mgr.h"
 #include "display/intel_display_device.h"
 #include "display/intel_display_driver.h"
 #include "display/intel_display_power.h"
@@ -1137,6 +1138,8 @@ static int i915_drm_suspend_late(struct drm_device *dev, bool hibernation)
 	if (!dev_priv->uncore.user_forcewake_count)
 		intel_runtime_pm_driver_release(rpm);
 
+	intel_display_driver_mmio_suspend_late(display);
+
 	return ret;
 }
 
@@ -1242,6 +1245,12 @@ static int i915_drm_resume(struct drm_device *dev)
 	 * interrupts.
 	 */
 	intel_irq_resume(dev_priv);
+
+	/*
+	 * TODO: Move this to display code, keeping it before
+	 * drm_mode_config_reset().
+	 */
+	intel_ddi_mgr_resume(display, false);
 
 	if (intel_display_device_present(display))
 		drm_mode_config_reset(dev);
