@@ -39,6 +39,7 @@
  *
  *  * `VF2PF_QUERY_BAD_PAGES`_
  *  * `PF2VF_OFFLINE_PAGE`_
+ *  * `VF2PF_PAGE_OFFLINE_DONE`_
  */
 
 /**
@@ -337,9 +338,54 @@
 #define PF2VF_OFFLINE_PAGE_RESPONSE_MSG_0_STATUS	GUC_HXG_RESPONSE_MSG_0_DATA0
 
 /**
+ * DOC: VF2PF_PAGE_OFFLINE_DONE
+ *
+ * This `Relay Message`_ is used by the VF to notify the PF about the final
+ * @STATUS of the page retirement, see `GUC_RELAY_OFFLINE_PAGE_STATUS`_.
+ *
+ * The VF driver shall send this message:
+ *
+ *   - when retirement of a pending page is retried later and finalizes to
+ *     either `GUC_RELAY_OFFLINE_PAGE_STATUS_RETIRED`_ or
+ *     `GUC_RELAY_OFFLINE_PAGE_STATUS_FAILED`_,
+ *   - during VF driver initialization, only when retirement of the page
+ *     obtained with `VF2PF_QUERY_BAD_PAGES`_ fails.
+ *
+ * The VF driver shall use @VF_PFN field to identify the page, using the same
+ * value as was used in the `PF2VF_OFFLINE_PAGE`_ or returned by the
+ * `VF2PF_QUERY_BAD_PAGES`_, and shall send this message using the same GuC
+ * that relayed the original message. The @VF_PFN is always in 4K page units.
+ * The PF driver shall drop the message if the page is not known to it.
+ *
+ * This message definition is supported from ABI version 1.1.
+ *
+ *  +---+-------+--------------------------------------------------------------+
+ *  |   | Bits  | Description                                                  |
+ *  +===+=======+==============================================================+
+ *  | 0 |    31 | ORIGIN = GUC_HXG_ORIGIN_HOST_                                |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 30:28 | TYPE = GUC_HXG_TYPE_EVENT_                                   |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   | 27:16 | DATA0 = **STATUS** - final page retirement status            |
+ *  |   +-------+--------------------------------------------------------------+
+ *  |   |  15:0 | ACTION = _`GUC_RELAY_ACTION_VF2PF_PAGE_OFFLINE_DONE`         |
+ *  |   |       | = 0x0202                                                     |
+ *  +---+-------+--------------------------------------------------------------+
+ *  | 1 |  31:0 | DATA1 = **VF_PFN** - PFN of the bad page (0-based offset     |
+ *  |   |       | within the LMEM range assigned to the VF)                    |
+ *  +---+-------+--------------------------------------------------------------+
+ */
+#define GUC_RELAY_ACTION_VF2PF_PAGE_OFFLINE_DONE	0x0202u
+
+#define VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_LEN		2u
+#define VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_0_STATUS	GUC_HXG_EVENT_MSG_0_DATA0
+#define VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_1_VF_PFN	GUC_HXG_EVENT_MSG_n_DATAn
+
+/**
  * DOC: GUC_RELAY_OFFLINE_PAGE_STATUS
  *
- * The page status, as reported by the VF driver in `PF2VF_OFFLINE_PAGE`_:
+ * The page status, as reported by the VF driver in `PF2VF_OFFLINE_PAGE`_ and
+ * `VF2PF_PAGE_OFFLINE_DONE`_:
  *
  *   - _`GUC_RELAY_OFFLINE_PAGE_STATUS_RETIRED` = 0 - page was retired
  *   - _`GUC_RELAY_OFFLINE_PAGE_STATUS_PENDING` = 1 - page can't be retired now,
