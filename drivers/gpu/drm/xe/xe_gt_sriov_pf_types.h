@@ -45,6 +45,8 @@ struct xe_gt_sriov_metadata {
 struct xe_gt_sriov_pf_workers {
 	/** @restart: worker that executes actions post GT reset */
 	struct work_struct restart;
+	/** @bad_pages: worker that notifies VFs about new bad pages in their LMEM */
+	struct delayed_work bad_pages;
 };
 
 /**

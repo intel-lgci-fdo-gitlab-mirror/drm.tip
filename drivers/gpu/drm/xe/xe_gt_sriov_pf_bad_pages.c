@@ -3,9 +3,12 @@
  * Copyright © 2026 Intel Corporation
  */
 
+#include <linux/bitfield.h>
 #include <linux/slab.h>
 
 #include <drm/drm_managed.h>
+
+#include "abi/guc_relay_actions_abi.h"
 
 #include "xe_bo.h"
 #include "xe_device.h"
@@ -14,8 +17,27 @@
 #include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_helpers.h"
 #include "xe_gt_sriov_printk.h"
+#include "xe_guc_relay.h"
+#include "xe_pm.h"
 #include "xe_res_cursor.h"
+#include "xe_sriov_pf_service.h"
 #include "xe_ttm_vram_mgr.h"
+
+#define PF_BAD_PAGES_RETRY_DELAY	HZ
+
+static const char *status_to_string(u32 status)
+{
+	switch (status) {
+	case GUC_RELAY_OFFLINE_PAGE_STATUS_RETIRED:
+		return "retired";
+	case GUC_RELAY_OFFLINE_PAGE_STATUS_PENDING:
+		return "pending";
+	case GUC_RELAY_OFFLINE_PAGE_STATUS_FAILED:
+		return "failed";
+	default:
+		return "<invalid>";
+	}
+}
 
 static struct list_head *pf_bad_pages_list(struct xe_gt *gt, unsigned int vfid)
 {
@@ -78,6 +100,8 @@ static int pf_add_bad_page(struct xe_gt *gt, struct xe_bo *bo, u64 addr,
 
 	new->vf_pfn = offset >> XE_PTE_SHIFT;
 	new->addr = addr;
+	/* not retired until the VF knows about it */
+	new->status = GUC_RELAY_OFFLINE_PAGE_STATUS_PENDING;
 
 	if (pf_find_bad_page(gt, vfid, new->vf_pfn)) {
 		xe_gt_sriov_notice(gt, "VF%u bad page %#x reported again\n", vfid, new->vf_pfn);
@@ -125,10 +149,14 @@ int xe_gt_sriov_pf_bad_pages_add(struct xe_gt *gt, struct xe_bo *bo, u64 addr)
 	scoped_guard(mutex, xe_gt_sriov_pf_master_mutex(gt))
 		err = pf_add_bad_page(gt, bo, addr, new);
 
-	if (err)
+	if (err) {
 		kfree(new);
+		return err;
+	}
 
-	return err;
+	mod_delayed_work(gt_to_xe(gt)->sriov.wq, &gt->sriov.pf.workers.bad_pages, 0);
+
+	return 0;
 }
 
 static void pf_free_bad_pages(struct xe_gt *gt, unsigned int vfid)
@@ -180,6 +208,10 @@ void xe_gt_sriov_pf_bad_pages_release(struct xe_gt *gt, unsigned int vfid)
  * @pfns: placeholder for VF-relative PFNs (in 4K units), in ascending order
  * @remaining: placeholder for the number of pages above the last copied one
  *
+ * The VF retires the returned pages at init and reports only failures with
+ * VF2PF_PAGE_OFFLINE_DONE, so they are considered retired and the VF is not
+ * notified about them again.
+ *
  * This function can only be called on PF.
  *
  * Return: number of copied entries.
@@ -195,20 +227,177 @@ int xe_gt_sriov_pf_bad_pages_query(struct xe_gt *gt, unsigned int vfid,
 	list_for_each_entry(page, pf_bad_pages_list(gt, vfid), link) {
 		if (page->vf_pfn < start)
 			continue;
-		if (count < limit)
+		if (count < limit) {
+			page->status = GUC_RELAY_OFFLINE_PAGE_STATUS_RETIRED;
+			page->notified = true;
 			pfns[count++] = page->vf_pfn;
-		else
+		} else {
 			left++;
+		}
 	}
 
 	*remaining = left;
 	return count;
 }
 
+/* Return: page status reported by the VF or a negative error code on failure. */
+static int pf_send_offline_page(struct xe_gt *gt, unsigned int vfid, u32 vf_pfn)
+{
+	u32 request[PF2VF_OFFLINE_PAGE_REQUEST_MSG_LEN];
+	u32 response[PF2VF_OFFLINE_PAGE_RESPONSE_MSG_LEN];
+	u32 status;
+	int ret;
+
+	lockdep_assert_held(xe_gt_sriov_pf_master_mutex(gt));
+
+	/* VF is not running or doesn't support it, it will query us at init */
+	if (!xe_sriov_pf_service_is_negotiated(gt_to_xe(gt), vfid, 1, 1))
+		return -ENOLINK;
+
+	request[0] = FIELD_PREP(GUC_HXG_MSG_0_ORIGIN, GUC_HXG_ORIGIN_HOST) |
+		     FIELD_PREP(GUC_HXG_MSG_0_TYPE, GUC_HXG_TYPE_REQUEST) |
+		     FIELD_PREP(GUC_HXG_REQUEST_MSG_0_ACTION,
+				GUC_RELAY_ACTION_PF2VF_OFFLINE_PAGE) |
+		     FIELD_PREP(PF2VF_OFFLINE_PAGE_REQUEST_MSG_0_FLAGS,
+				PF2VF_OFFLINE_PAGE_FLAG_RESERVE);
+	request[1] = FIELD_PREP(PF2VF_OFFLINE_PAGE_REQUEST_MSG_1_VF_PFN, vf_pfn);
+
+	ret = xe_guc_relay_send_to_vf(&gt->uc.guc.relay, vfid,
+				      request, ARRAY_SIZE(request),
+				      response, ARRAY_SIZE(response));
+	if (ret < 0)
+		return ret;
+	if (ret != PF2VF_OFFLINE_PAGE_RESPONSE_MSG_LEN)
+		return -EPROTO;
+
+	status = FIELD_GET(PF2VF_OFFLINE_PAGE_RESPONSE_MSG_0_STATUS, response[0]);
+	if (status > GUC_RELAY_OFFLINE_PAGE_STATUS_FAILED)
+		return -EPROTO;
+
+	return status;
+}
+
+/* Return: true if the VF has to be notified again later. */
+static bool pf_notify_vf(struct xe_gt *gt, unsigned int vfid)
+{
+	struct xe_gt_sriov_pf_bad_page *page;
+	int ret;
+
+	/* held while sending, so the VF LMEM can't be reprovisioned meanwhile */
+	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
+
+	list_for_each_entry(page, pf_bad_pages_list(gt, vfid), link) {
+		if (page->notified)
+			continue;
+
+		ret = pf_send_offline_page(gt, vfid, page->vf_pfn);
+		if (ret == -ENOLINK) {
+			/* the VF will query the page at its next init */
+			page->notified = true;
+			continue;
+		}
+		if (ret < 0) {
+			xe_gt_sriov_dbg(gt, "Failed to notify VF%u about bad page %#x (%pe)\n",
+					vfid, page->vf_pfn, ERR_PTR(ret));
+			return true;
+		}
+
+		page->notified = true;
+		page->status = ret;
+		xe_gt_sriov_info(gt, "VF%u bad page %#x %s\n",
+				 vfid, page->vf_pfn, status_to_string(ret));
+	}
+
+	return false;
+}
+
+static void pf_bad_pages_notify_func(struct work_struct *w)
+{
+	struct xe_gt *gt = container_of(to_delayed_work(w), typeof(*gt),
+					sriov.pf.workers.bad_pages);
+	unsigned int n, totalvfs = xe_gt_sriov_pf_get_totalvfs(gt);
+	bool retry = false;
+
+	guard(xe_pm_runtime)(gt_to_xe(gt));
+
+	for (n = 1; n <= totalvfs; n++)
+		retry |= pf_notify_vf(gt, n);
+
+	/* e.g. the VF didn't reply in time or the GuC is being reset */
+	if (retry)
+		queue_delayed_work(gt_to_xe(gt)->sriov.wq, &gt->sriov.pf.workers.bad_pages,
+				   PF_BAD_PAGES_RETRY_DELAY);
+}
+
+/**
+ * xe_gt_sriov_pf_bad_pages_process_done() - Handle VF2PF_PAGE_OFFLINE_DONE.
+ * @gt: the &xe_gt that received the event
+ * @origin: VF number that sent the event
+ * @msg: event message
+ * @msg_len: length of the event message (in dwords)
+ *
+ * The event shall be relayed by the primary GuC of the tile. Only a pending
+ * page can become retired, while any page can fail. The reported status is
+ * used for telemetry only, as the VF is not trusted.
+ *
+ * This function can only be called on PF.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_gt_sriov_pf_bad_pages_process_done(struct xe_gt *gt, u32 origin,
+					  const u32 *msg, u32 msg_len)
+{
+	struct xe_gt_sriov_pf_bad_page *page;
+	u32 status, vf_pfn;
+
+	if (!xe_sriov_pf_service_is_negotiated(gt_to_xe(gt), origin, 1, 1))
+		return -EACCES;
+
+	if (unlikely(!xe_device_has_vram_page_offline(gt_to_xe(gt))))
+		return -EOPNOTSUPP;
+
+	if (unlikely(!xe_gt_is_main_type(gt)))
+		return -EPROTO;
+
+	if (unlikely(msg_len > VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_LEN))
+		return -EMSGSIZE;
+	if (unlikely(msg_len < VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_LEN))
+		return -EPROTO;
+
+	status = FIELD_GET(VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_0_STATUS, msg[0]);
+	vf_pfn = FIELD_GET(VF2PF_PAGE_OFFLINE_DONE_EVENT_MSG_1_VF_PFN, msg[1]);
+
+	if (status != GUC_RELAY_OFFLINE_PAGE_STATUS_RETIRED &&
+	    status != GUC_RELAY_OFFLINE_PAGE_STATUS_FAILED)
+		return -EPROTO;
+
+	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
+
+	page = pf_find_bad_page(gt, origin, vf_pfn);
+	if (!page) {
+		xe_gt_sriov_dbg(gt, "VF%u reported unknown bad page %#x\n",
+				origin, vf_pfn);
+		return 0;
+	}
+
+	if (status == GUC_RELAY_OFFLINE_PAGE_STATUS_RETIRED &&
+	    page->status != GUC_RELAY_OFFLINE_PAGE_STATUS_PENDING)
+		return 0;
+
+	page->status = status;
+	xe_gt_sriov_info(gt, "VF%u bad page %#x %s\n",
+			 origin, vf_pfn, status_to_string(status));
+
+	return 0;
+}
+
 static void pf_bad_pages_fini(struct drm_device *drm, void *arg)
 {
 	struct xe_gt *gt = arg;
 	unsigned int n, totalvfs = xe_gt_sriov_pf_get_totalvfs(gt);
+
+	/* pf_fini_workers() is not registered yet if the probe fails early */
+	xe_gt_sriov_pf_bad_pages_stop(gt);
 
 	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
 
@@ -231,5 +420,18 @@ int xe_gt_sriov_pf_bad_pages_init(struct xe_gt *gt)
 	for (n = 1; n <= totalvfs; n++)
 		INIT_LIST_HEAD(pf_bad_pages_list(gt, n));
 
+	INIT_DELAYED_WORK(&gt->sriov.pf.workers.bad_pages, pf_bad_pages_notify_func);
+
 	return drmm_add_action_or_reset(&gt_to_xe(gt)->drm, pf_bad_pages_fini, gt);
+}
+
+/**
+ * xe_gt_sriov_pf_bad_pages_stop() - Stop notifying VFs about new bad pages.
+ * @gt: the &xe_gt
+ *
+ * This function can only be called on PF.
+ */
+void xe_gt_sriov_pf_bad_pages_stop(struct xe_gt *gt)
+{
+	disable_delayed_work_sync(&gt->sriov.pf.workers.bad_pages);
 }

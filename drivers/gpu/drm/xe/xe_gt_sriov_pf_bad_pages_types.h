@@ -23,6 +23,10 @@ struct xe_gt_sriov_pf_bad_page {
 	u64 addr;
 	/** @vf_pfn: 4K page number within the VF's LMEM on this tile */
 	u32 vf_pfn;
+	/** @status: last known retirement status (see GUC_RELAY_OFFLINE_PAGE_STATUS) */
+	u32 status;
+	/** @notified: the VF was notified or will learn about the page at its init */
+	bool notified;
 };
 
 /**
