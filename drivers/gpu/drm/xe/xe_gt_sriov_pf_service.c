@@ -11,8 +11,10 @@
 #include "regs/xe_guc_regs.h"
 
 #include "xe_assert.h"
+#include "xe_gt.h"
 #include "xe_mmio.h"
 #include "xe_gt_sriov_printk.h"
+#include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_service.h"
 #include "xe_gt_sriov_pf_service_types.h"
 #include "xe_guc_ct.h"
@@ -356,6 +358,51 @@ static int pf_process_runtime_query_msg(struct xe_gt *gt, u32 origin,
 	return VF2PF_QUERY_RUNTIME_RESPONSE_MSG_MIN_LEN + ret * hxg_sizeof(struct reg_data);
 }
 
+/* Return: length of the response message or a negative error code on failure. */
+static int pf_process_bad_pages_query_msg(struct xe_gt *gt, u32 origin,
+					  const u32 *msg, u32 msg_len, u32 *response, u32 resp_size)
+{
+	struct xe_device *xe = gt_to_xe(gt);
+	u32 *pfns = response + VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN;
+	u32 limit, start, max_count;
+	u32 remaining = 0;
+	int ret = 0;
+
+	/* this action is available from ABI 1.1 */
+	if (!xe_sriov_pf_service_is_negotiated(xe, origin, 1, 1))
+		return -EACCES;
+
+	if (unlikely(msg_len > VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_LEN))
+		return -EMSGSIZE;
+	if (unlikely(msg_len < VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_LEN))
+		return -EPROTO;
+	if (unlikely(resp_size < VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN))
+		return -EINVAL;
+
+	/* the query shall be relayed by the primary GuC of the tile */
+	if (unlikely(!xe_gt_is_main_type(gt)))
+		return -EPROTO;
+
+	limit = FIELD_GET(VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_0_LIMIT, msg[0]);
+	start = FIELD_GET(VF2PF_QUERY_BAD_PAGES_REQUEST_MSG_1_START, msg[1]);
+
+	resp_size = min_t(u32, resp_size, VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MAX_LEN);
+	max_count = resp_size - VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN;
+	limit = limit == VF2PF_QUERY_BAD_PAGES_NO_LIMIT ? max_count : min_t(u32, max_count, limit);
+
+	/* without page offlining there are no bad pages to report */
+	if (xe_device_has_vram_page_offline(xe))
+		ret = xe_gt_sriov_pf_config_query_lmem_bad_pages(gt, origin, start, limit,
+								 pfns, &remaining);
+
+	response[0] = FIELD_PREP(GUC_HXG_MSG_0_ORIGIN, GUC_HXG_ORIGIN_HOST) |
+		      FIELD_PREP(GUC_HXG_MSG_0_TYPE, GUC_HXG_TYPE_RESPONSE_SUCCESS) |
+		      FIELD_PREP(VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_0_COUNT, ret);
+	response[1] = FIELD_PREP(VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_1_REMAINING, remaining);
+
+	return VF2PF_QUERY_BAD_PAGES_RESPONSE_MSG_MIN_LEN + ret;
+}
+
 /**
  * xe_gt_sriov_pf_service_process_request - Service GT level SR-IOV request message from the VF.
  * @gt: the &xe_gt that provides the service
@@ -390,6 +437,9 @@ int xe_gt_sriov_pf_service_process_request(struct xe_gt *gt, u32 origin,
 		break;
 	case GUC_RELAY_ACTION_VF2PF_QUERY_RUNTIME:
 		ret = pf_process_runtime_query_msg(gt, origin, msg, msg_len, response, resp_size);
+		break;
+	case GUC_RELAY_ACTION_VF2PF_QUERY_BAD_PAGES:
+		ret = pf_process_bad_pages_query_msg(gt, origin, msg, msg_len, response, resp_size);
 		break;
 	default:
 		ret = -EOPNOTSUPP;
