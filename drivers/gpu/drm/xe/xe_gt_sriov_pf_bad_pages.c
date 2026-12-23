@@ -99,6 +99,18 @@ static int pf_lmem_offset(struct xe_bo *bo, u64 addr, u64 *offset)
 	return -ENXIO;
 }
 
+static enum drm_ras_retired_page_status pf_ras_status(u32 status)
+{
+	switch (status) {
+	case GUC_RELAY_OFFLINE_PAGE_STATUS_PENDING:
+		return DRM_RAS_RETIRED_PAGE_STATUS_PENDING;
+	case GUC_RELAY_OFFLINE_PAGE_STATUS_FAILED:
+		return DRM_RAS_RETIRED_PAGE_STATUS_FAILED;
+	default:
+		return DRM_RAS_RETIRED_PAGE_STATUS_RETIRED;
+	}
+}
+
 static int pf_add_bad_page(struct xe_gt *gt, struct xe_bo *bo, u64 addr,
 			   struct xe_gt_sriov_pf_bad_page *new)
 {
@@ -499,6 +511,40 @@ int xe_gt_sriov_pf_bad_pages_process_done(struct xe_gt *gt, u32 origin,
 	page->status = status;
 	xe_gt_sriov_info(gt, "VF%u bad page %#x %s\n",
 			 origin, vf_pfn, status_to_string(status));
+
+	return 0;
+}
+
+/**
+ * xe_gt_sriov_pf_bad_pages_walk() - Walk the bad pages tracked in VF LMEM.
+ * @gt: the primary &xe_gt of the tile
+ * @dpa_base: device physical address of the tile's VRAM region
+ * @fn: callback invoked for each page, with its last known retirement status
+ * @arg: argument passed to @fn
+ *
+ * The pages are reported in PAGE_SIZE units, like the pages offlined by the PF.
+ *
+ * This function can only be called on PF, without the VRAM manager lock held.
+ *
+ * Return: 0 on success or the first error returned by @fn.
+ */
+int xe_gt_sriov_pf_bad_pages_walk(struct xe_gt *gt, u64 dpa_base,
+				  xe_gt_sriov_pf_bad_page_fn fn, void *arg)
+{
+	unsigned int n, totalvfs = xe_gt_sriov_pf_get_totalvfs(gt);
+	struct xe_gt_sriov_pf_bad_page *page;
+	int err;
+
+	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
+
+	for (n = 1; n <= totalvfs; n++) {
+		list_for_each_entry(page, pf_bad_pages_list(gt, n), link) {
+			err = fn(arg, dpa_base + ALIGN_DOWN(page->addr, PAGE_SIZE), PAGE_SIZE,
+				 pf_ras_status(page->status));
+			if (err)
+				return err;
+		}
+	}
 
 	return 0;
 }

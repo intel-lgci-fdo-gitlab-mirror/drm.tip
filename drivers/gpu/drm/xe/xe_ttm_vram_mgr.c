@@ -718,6 +718,42 @@ u64 xe_ttm_vram_get_avail(struct ttm_resource_manager *man)
 	return avail;
 }
 
+/* Bad pages in VF LMEM are tracked by the PF, but retired by the VFs. */
+static int xe_ttm_vram_walk_vf_bad_pages(struct xe_device *xe,
+					 xe_gt_sriov_pf_bad_page_fn fn, void *arg)
+{
+	struct xe_tile *tile;
+	u8 id;
+	int ret;
+
+	if (!IS_SRIOV_PF(xe) || !xe_device_has_vram_page_offline(xe))
+		return 0;
+
+	for_each_tile(tile, xe, id) {
+		if (!tile->mem.vram)
+			continue;
+
+		ret = xe_gt_sriov_pf_bad_pages_walk(tile->primary_gt,
+						    tile->mem.vram->dpa_base, fn, arg);
+		if (ret)
+			return ret;
+	}
+
+	return 0;
+}
+
+static int retired_vf_page_add(void *arg, u64 dpa, u64 size,
+			       enum drm_ras_retired_page_status status)
+{
+	struct drm_ras_retired_page page = {
+		.address = dpa,
+		.size = size,
+		.status = status,
+	};
+
+	return drm_ras_retired_pages_add(arg, &page);
+}
+
 /**
  * xe_ttm_vram_get_retired_pages - Get a snapshot of the retired VRAM pages
  * @xe: xe device instance
@@ -772,7 +808,7 @@ int xe_ttm_vram_get_retired_pages(struct xe_device *xe, struct drm_ras_retired_p
 		}
 	}
 
-	return 0;
+	return xe_ttm_vram_walk_vf_bad_pages(xe, retired_vf_page_add, list);
 }
 
 static int xe_ttm_vram_purge_page(struct xe_device *xe, struct xe_bo *bo)
@@ -1291,6 +1327,20 @@ int xe_ttm_vram_inject_fault(struct xe_device *xe)
 }
 EXPORT_SYMBOL(xe_ttm_vram_inject_fault);
 
+static int vram_bad_vf_page_show(void *arg, u64 dpa, u64 size,
+				 enum drm_ras_retired_page_status status)
+{
+	static const char status_char[] = {
+		[DRM_RAS_RETIRED_PAGE_STATUS_RETIRED] = 'R',
+		[DRM_RAS_RETIRED_PAGE_STATUS_PENDING] = 'P',
+		[DRM_RAS_RETIRED_PAGE_STATUS_FAILED] = 'F',
+	};
+
+	seq_printf(arg, "0x%016llx : 0x%016llx : %c\n", dpa >> PAGE_SHIFT, size,
+		   status_char[status]);
+	return 0;
+}
+
 static int vram_bad_pages_show(struct seq_file *m, void *unused)
 {
 	struct xe_device *xe = m->private;
@@ -1330,7 +1380,7 @@ static int vram_bad_pages_show(struct seq_file *m, void *unused)
 		mutex_unlock(&mgr->lock);
 	}
 
-	return 0;
+	return xe_ttm_vram_walk_vf_bad_pages(xe, vram_bad_vf_page_show, m);
 }
 DEFINE_SHOW_ATTRIBUTE(vram_bad_pages);
 
