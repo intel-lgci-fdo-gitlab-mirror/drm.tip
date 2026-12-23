@@ -1013,16 +1013,6 @@ void xe_gt_sriov_vf_migrated_event_handler(struct xe_gt *gt)
 	vf_start_migration_recovery(gt);
 }
 
-static bool vf_is_negotiated(struct xe_gt *gt, u16 major, u16 minor)
-{
-	struct xe_device *xe = gt_to_xe(gt);
-
-	xe_gt_assert(gt, IS_SRIOV_VF(xe));
-
-	return major == xe->sriov.vf.pf_version.major &&
-	       minor <= xe->sriov.vf.pf_version.minor;
-}
-
 static int vf_prepare_runtime_info(struct xe_gt *gt, unsigned int num_regs)
 {
 	struct vf_runtime_reg *regs = gt->sriov.vf.runtime.regs;
@@ -1067,7 +1057,7 @@ static int vf_query_runtime_info(struct xe_gt *gt)
 	xe_gt_assert(gt, limit);
 
 	/* this is part of the 1.0 PF/VF ABI */
-	if (!vf_is_negotiated(gt, 1, 0))
+	if (!xe_sriov_vf_is_negotiated(gt_to_xe(gt), 1, 0))
 		return -ENOPKG;
 
 	request[0] = FIELD_PREP(GUC_HXG_MSG_0_ORIGIN, GUC_HXG_ORIGIN_HOST) |
