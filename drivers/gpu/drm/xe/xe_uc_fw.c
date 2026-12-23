@@ -94,6 +94,7 @@
 
 struct uc_fw_entry {
 	enum xe_platform platform;
+	enum xe_subplatform subplatform;
 	enum xe_gt_type gt_type;
 
 	struct {
@@ -114,6 +115,7 @@ struct fw_blobs_by_type {
  * Add an "ANY" define just to convey the meaning it's given here.
  */
 #define XE_GT_TYPE_ANY XE_GT_TYPE_UNINITIALIZED
+#define XE_SUBPLATFORM_ANY XE_SUBPLATFORM_UNINITIALIZED
 
 #define XE_GUC_FIRMWARE_DEFS(fw_def, mmp_ver, major_ver)					\
 	fw_def(NOVALAKE_P,	GT_TYPE_MAIN,	major_ver(xe,	guc,	nvlpg,	70, 83, 0))	\
@@ -147,11 +149,11 @@ struct fw_blobs_by_type {
 
 /* for the GSC FW we match the compatibility version and not the release one */
 #define XE_GSC_FIRMWARE_DEFS(fw_def, major_ver)		\
-	fw_def(NOVALAKE_P,	GT_TYPE_MEDIA,	major_ver(xe,	nvl,	108, 1, 0))	\
-	fw_def(NOVALAKE_S,	GT_TYPE_MEDIA,	major_ver(xe,	nvl,	108, 1, 0))	\
-	fw_def(PANTHERLAKE,	GT_TYPE_MEDIA,	major_ver(xe,	ptl,	105, 1, 0))	\
-	fw_def(LUNARLAKE,	GT_TYPE_MEDIA,	major_ver(xe,	lnl,	104, 1, 0))	\
-	fw_def(METEORLAKE,	GT_TYPE_MEDIA,	major_ver(i915,	mtl,	102, 1, 0))
+	fw_def(NOVALAKE_P,	ANY,			major_ver(xe,	nvl,	108, 1, 0))	\
+	fw_def(NOVALAKE_S,	ANY,			major_ver(xe,	nvl,	108, 1, 0))	\
+	fw_def(PANTHERLAKE,	ANY,			major_ver(xe,	ptl,	105, 1, 0))	\
+	fw_def(LUNARLAKE,	ANY,			major_ver(xe,	lnl,	104, 1, 0))	\
+	fw_def(METEORLAKE,	ANY,			major_ver(i915,	mtl,	102, 1, 0))
 
 #define MAKE_FW_PATH(dir__, uc__, shortname__, version__)			\
 	__stringify(dir__) "/" __stringify(shortname__) "_" __stringify(uc__) version__ ".bin"
@@ -179,13 +181,22 @@ struct fw_blobs_by_type {
 	  a, b, c }
 
 /* All blobs need to be declared via MODULE_FIRMWARE() */
-#define XE_UC_MODULE_FIRMWARE(platform__, gt_type__, fw_filename)		\
+#define XE_UC_MODULE_FIRMWARE(platform__, gt_type_or_subplat__, fw_filename)	\
 	MODULE_FIRMWARE(fw_filename);
 
 #define XE_UC_FW_ENTRY(platform__, gt_type__, entry__)				\
 	{									\
 		.platform = XE_ ## platform__,					\
+		.subplatform = XE_SUBPLATFORM_ANY,				\
 		.gt_type = XE_ ## gt_type__,					\
+		entry__,							\
+	},
+
+#define XE_GSC_FW_ENTRY(platform__, subplatform__, entry__)			\
+	{									\
+		.platform = XE_ ## platform__,					\
+		.subplatform = XE_SUBPLATFORM_ ## subplatform__,		\
+		.gt_type = XE_GT_TYPE_MEDIA,					\
 		entry__,							\
 	},
 
@@ -247,7 +258,7 @@ uc_fw_auto_select(struct xe_device *xe, struct xe_uc_fw *uc_fw)
 				     uc_fw_entry_no_ver)
 	};
 	static const struct uc_fw_entry entries_gsc[] = {
-		XE_GSC_FIRMWARE_DEFS(XE_UC_FW_ENTRY, uc_fw_entry_gsc)
+		XE_GSC_FIRMWARE_DEFS(XE_GSC_FW_ENTRY, uc_fw_entry_gsc)
 	};
 	static const struct fw_blobs_by_type blobs_all[XE_UC_FW_NUM_TYPES] = {
 		[XE_UC_FW_TYPE_GUC] = { entries_guc, ARRAY_SIZE(entries_guc) },
@@ -268,6 +279,10 @@ uc_fw_auto_select(struct xe_device *xe, struct xe_uc_fw *uc_fw)
 
 	for (i = 0; i < count && p <= entries[i].platform; i++) {
 		if (p != entries[i].platform)
+			continue;
+
+		if (entries[i].subplatform != XE_SUBPLATFORM_ANY &&
+		    entries[i].subplatform != xe->info.subplatform)
 			continue;
 
 		if (entries[i].gt_type != XE_GT_TYPE_ANY &&
