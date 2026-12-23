@@ -344,8 +344,11 @@ static void pc_set_cur_freq(struct xe_guc_pc *pc, u32 freq)
 	pc_set_manual_rp_ctrl(pc, false);
 }
 
-static int pc_set_min_freq(struct xe_guc_pc *pc, u32 freq)
+static int pc_set_min_freq(struct xe_guc_pc *pc, u32 freq, u32 *ignore_eff_freq)
 {
+	u32 ignore;
+	int ret;
+
 	/*
 	 * Let's only check for the rpn-rp0 range. If max < min,
 	 * min becomes a fixed request.
@@ -357,12 +360,16 @@ static int pc_set_min_freq(struct xe_guc_pc *pc, u32 freq)
 	 * GuC policy is to elevate minimum frequency to the efficient levels
 	 * Our goal is to have the admin choices respected.
 	 */
-	pc_action_set_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY,
-			    freq < xe_guc_pc_get_rpe_freq(pc));
+	ignore = freq < xe_guc_pc_get_rpe_freq(pc);
+	ret = pc_action_set_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY, ignore);
+	if (ret)
+		return ret;
 
-	return pc_action_set_param(pc,
-				   SLPC_PARAM_GLOBAL_MIN_GT_UNSLICE_FREQ_MHZ,
-				   freq);
+	ret = pc_action_set_param(pc, SLPC_PARAM_GLOBAL_MIN_GT_UNSLICE_FREQ_MHZ, freq);
+	if (!ret && ignore_eff_freq)
+		*ignore_eff_freq = ignore;
+
+	return ret;
 }
 
 static u32 pc_get_max_freq(struct xe_guc_pc *pc)
@@ -636,6 +643,29 @@ int xe_guc_pc_get_min_freq(struct xe_guc_pc *pc, u32 *freq)
 	return xe_guc_pc_get_min_freq_locked(pc, freq);
 }
 
+static int pc_restore_default_min_freq_locked(struct xe_guc_pc *pc)
+{
+	int ret;
+
+	lockdep_assert_held(&pc->freq_lock);
+
+	pc->user_requested_min = 0;
+	if (pc->default_ignore_eff_freq_set)
+		ret = pc_action_set_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY,
+					  pc->default_ignore_eff_freq);
+	else
+		ret = pc_action_unset_param(pc, SLPC_PARAM_IGNORE_EFFICIENT_FREQUENCY);
+	if (!ret) {
+		if (pc->default_min_freq)
+			return pc_action_set_param(pc, SLPC_PARAM_GLOBAL_MIN_GT_UNSLICE_FREQ_MHZ,
+						   pc->default_min_freq);
+		else
+			return pc_action_unset_param(pc, SLPC_PARAM_GLOBAL_MIN_GT_UNSLICE_FREQ_MHZ);
+	}
+
+	return ret;
+}
+
 static int xe_guc_pc_set_min_freq_locked(struct xe_guc_pc *pc, u32 freq)
 {
 	int ret;
@@ -646,7 +676,10 @@ static int xe_guc_pc_set_min_freq_locked(struct xe_guc_pc *pc, u32 freq)
 	if (!pc->freq_ready)
 		return -EAGAIN;
 
-	ret = pc_set_min_freq(pc, freq);
+	if (!freq)
+		return pc_restore_default_min_freq_locked(pc);
+
+	ret = pc_set_min_freq(pc, freq, NULL);
 	if (ret)
 		return ret;
 
@@ -658,7 +691,7 @@ static int xe_guc_pc_set_min_freq_locked(struct xe_guc_pc *pc, u32 freq)
 /**
  * xe_guc_pc_set_min_freq - Set the minimal operational frequency
  * @pc: The GuC PC
- * @freq: The selected minimal frequency
+ * @freq: The selected minimal frequency, or 0 to restore the default
  *
  * Returns: 0 on success,
  *         -EAGAIN if GuC PC not ready (likely in middle of a reset),
@@ -715,6 +748,14 @@ static int xe_guc_pc_set_max_freq_locked(struct xe_guc_pc *pc, u32 freq)
 	if (!pc->freq_ready)
 		return -EAGAIN;
 
+	if (!freq) {
+		pc->user_requested_max = 0;
+		if (pc->default_max_freq)
+			return pc_set_max_freq(pc, pc->default_max_freq);
+		else
+			return pc_action_unset_param(pc, SLPC_PARAM_GLOBAL_MAX_GT_UNSLICE_FREQ_MHZ);
+	}
+
 	ret = pc_set_max_freq(pc, freq);
 	if (ret)
 		return ret;
@@ -727,7 +768,7 @@ static int xe_guc_pc_set_max_freq_locked(struct xe_guc_pc *pc, u32 freq)
 /**
  * xe_guc_pc_set_max_freq - Set the maximum operational frequency
  * @pc: The GuC PC
- * @freq: The selected maximum frequency value
+ * @freq: The selected maximum frequency value, or 0 to restore the default
  *
  * Returns: 0 on success,
  *         -EAGAIN if GuC PC not ready (likely in middle of a reset),
@@ -957,10 +998,18 @@ static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
 		ret = pc_set_max_freq(pc, max_freq);
 		if (ret)
 			goto out;
+
+		pc->default_max_freq = max_freq;
 	}
 
-	if (min_freq != pc_get_min_freq(pc))
-		ret = pc_set_min_freq(pc, min_freq);
+	if (min_freq != pc_get_min_freq(pc)) {
+		ret = pc_set_min_freq(pc, min_freq, &pc->default_ignore_eff_freq);
+		if (ret)
+			goto out;
+
+		pc->default_min_freq = min_freq;
+		pc->default_ignore_eff_freq_set = true;
+	}
 
 out:
 	return ret;
@@ -973,7 +1022,7 @@ static int pc_adjust_requested_freq(struct xe_guc_pc *pc)
 	lockdep_assert_held(&pc->freq_lock);
 
 	if (pc->user_requested_min != 0) {
-		ret = pc_set_min_freq(pc, pc->user_requested_min);
+		ret = pc_set_min_freq(pc, pc->user_requested_min, NULL);
 		if (ret)
 			return ret;
 	}
@@ -1094,7 +1143,7 @@ static int pc_set_mert_freq_cap(struct xe_guc_pc *pc)
 	/*
 	 * Ensure min and max are bound by MERT_FREQ_CAP until driver loads.
 	 */
-	ret = pc_set_min_freq(pc, min(xe_guc_pc_get_rpe_freq(pc), pc_max_freq_cap(pc)));
+	ret = pc_set_min_freq(pc, min(xe_guc_pc_get_rpe_freq(pc), pc_max_freq_cap(pc)), NULL);
 	if (!ret)
 		ret = pc_set_max_freq(pc, min(pc->rp0_freq, pc_max_freq_cap(pc)));
 
@@ -1118,7 +1167,7 @@ int xe_guc_pc_restore_stashed_freq(struct xe_guc_pc *pc)
 	mutex_lock(&pc->freq_lock);
 	ret = pc_set_max_freq(pc, pc->stashed_max_freq);
 	if (!ret)
-		ret = pc_set_min_freq(pc, pc->stashed_min_freq);
+		ret = pc_set_min_freq(pc, pc->stashed_min_freq, NULL);
 	mutex_unlock(&pc->freq_lock);
 
 	return ret;
