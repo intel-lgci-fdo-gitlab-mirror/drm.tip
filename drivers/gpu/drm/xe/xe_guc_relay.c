@@ -424,7 +424,7 @@ static void relay_testonly_nop(struct xe_guc_relay *relay)
 
 static int relay_send_message_and_wait(struct xe_guc_relay *relay,
 				       struct relay_transaction *txn,
-				       u32 *buf, u32 buf_size)
+				       u32 *buf, u32 buf_size, bool *sent)
 {
 	unsigned long timeout = msecs_to_jiffies(RELAY_TIMEOUT_MSEC);
 	u32 *msg = &txn->request_buf[txn->offset];
@@ -447,9 +447,14 @@ static int relay_send_message_and_wait(struct xe_guc_relay *relay,
 	spin_unlock(&relay->lock);
 
 resend:
+	/* the remote asked to resend, so it didn't act on the previous message */
+	if (sent)
+		*sent = false;
 	ret = relay_send_transaction(relay, txn);
 	if (unlikely(ret < 0))
 		goto unlink;
+	if (sent)
+		*sent = true;
 
 wait:
 	n = wait_for_completion_timeout(&txn->done, timeout);
@@ -496,10 +501,13 @@ unlink:
 }
 
 static int relay_send_to(struct xe_guc_relay *relay, u32 target,
-			 const u32 *msg, u32 len, u32 *buf, u32 buf_size)
+			 const u32 *msg, u32 len, u32 *buf, u32 buf_size, bool *sent)
 {
 	struct relay_transaction *txn;
 	int ret;
+
+	if (sent)
+		*sent = false;
 
 	relay_assert(relay, len >= GUC_RELAY_MSG_MIN_LEN);
 	relay_assert(relay, len <= GUC_RELAY_MSG_MAX_LEN);
@@ -515,13 +523,15 @@ static int relay_send_to(struct xe_guc_relay *relay, u32 target,
 
 	switch (FIELD_GET(GUC_HXG_MSG_0_TYPE, msg[0])) {
 	case GUC_HXG_TYPE_REQUEST:
-		ret = relay_send_message_and_wait(relay, txn, buf, buf_size);
+		ret = relay_send_message_and_wait(relay, txn, buf, buf_size, sent);
 		break;
 	case GUC_HXG_TYPE_FAST_REQUEST:
 		relay_assert(relay, !GUC_HXG_TYPE_FAST_REQUEST);
 		fallthrough;
 	case GUC_HXG_TYPE_EVENT:
 		ret = relay_send_transaction(relay, txn);
+		if (sent && ret >= 0)
+			*sent = true;
 		break;
 	default:
 		ret = -EINVAL;
@@ -552,7 +562,34 @@ int xe_guc_relay_send_to_vf(struct xe_guc_relay *relay, u32 target,
 {
 	relay_assert(relay, IS_SRIOV_PF(relay_to_xe(relay)));
 
-	return relay_send_to(relay, target, msg, len, buf, buf_size);
+	return relay_send_to(relay, target, msg, len, buf, buf_size, NULL);
+}
+
+/**
+ * xe_guc_relay_send_to_vf_sent() - Send a message to the VF and track its dispatch.
+ * @relay: the &xe_guc_relay which will send the message
+ * @target: target VF number
+ * @msg: request message to be sent
+ * @len: length of the request message (in dwords, can't be 0)
+ * @buf: placeholder for the response message
+ * @buf_size: size of the response message placeholder (in dwords)
+ * @sent: set to true once the message was handed over to the GuC
+ *
+ * Like xe_guc_relay_send_to_vf(), but also tells whether the VF may have
+ * received the message, which the return value alone can't, since a failure
+ * reply from the VF and a failure to send are both negative error codes.
+ *
+ * This function can only be used by the driver running in the SR-IOV PF mode.
+ *
+ * Return: Non-negative response length (in dwords) or
+ *         a negative error code on failure.
+ */
+int xe_guc_relay_send_to_vf_sent(struct xe_guc_relay *relay, u32 target,
+				 const u32 *msg, u32 len, u32 *buf, u32 buf_size, bool *sent)
+{
+	relay_assert(relay, IS_SRIOV_PF(relay_to_xe(relay)));
+
+	return relay_send_to(relay, target, msg, len, buf, buf_size, sent);
 }
 #endif
 
@@ -574,7 +611,7 @@ int xe_guc_relay_send_to_pf(struct xe_guc_relay *relay,
 {
 	relay_assert(relay, IS_SRIOV_VF(relay_to_xe(relay)));
 
-	return relay_send_to(relay, PFID, msg, len, buf, buf_size);
+	return relay_send_to(relay, PFID, msg, len, buf, buf_size, NULL);
 }
 
 static int relay_handle_reply(struct xe_guc_relay *relay, u32 origin,

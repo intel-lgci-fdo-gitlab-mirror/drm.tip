@@ -21,6 +21,8 @@ int xe_guc_relay_process_guc2vf(struct xe_guc_relay *relay, const u32 *msg, u32 
 #ifdef CONFIG_PCI_IOV
 int xe_guc_relay_send_to_vf(struct xe_guc_relay *relay, u32 target,
 			    const u32 *msg, u32 len, u32 *buf, u32 buf_size);
+int xe_guc_relay_send_to_vf_sent(struct xe_guc_relay *relay, u32 target,
+				 const u32 *msg, u32 len, u32 *buf, u32 buf_size, bool *sent);
 int xe_guc_relay_process_guc2pf(struct xe_guc_relay *relay, const u32 *msg, u32 len);
 #else
 static inline int xe_guc_relay_send_to_vf(struct xe_guc_relay *relay, u32 target,
@@ -28,6 +30,16 @@ static inline int xe_guc_relay_send_to_vf(struct xe_guc_relay *relay, u32 target
 {
 	return -ENODEV;
 }
+
+static inline int xe_guc_relay_send_to_vf_sent(struct xe_guc_relay *relay, u32 target,
+					       const u32 *msg, u32 len, u32 *buf, u32 buf_size,
+					       bool *sent)
+{
+	if (sent)
+		*sent = false;
+	return -ENODEV;
+}
+
 static inline int xe_guc_relay_process_guc2pf(struct xe_guc_relay *relay, const u32 *msg, u32 len)
 {
 	return -ENODEV;

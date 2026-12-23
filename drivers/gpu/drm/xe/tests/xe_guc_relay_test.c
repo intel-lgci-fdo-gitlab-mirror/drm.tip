@@ -501,7 +501,7 @@ static void xe_rejects_send_if_not_ready(struct kunit *test)
 	u32 len = ARRAY_SIZE(msg);
 
 	KUNIT_ASSERT_EQ(test, -ENODEV, xe_guc_relay_send_to_pf(relay, msg, len, NULL, 0));
-	KUNIT_ASSERT_EQ(test, -ENODEV, relay_send_to(relay, TEST_VFID, msg, len, NULL, 0));
+	KUNIT_ASSERT_EQ(test, -ENODEV, relay_send_to(relay, TEST_VFID, msg, len, NULL, 0, NULL));
 }
 
 static struct kunit_case no_relay_test_cases[] = {
