@@ -391,6 +391,34 @@ static void pxp_fini(void *arg)
 	/* no need to explicitly disable KCR since we're going to do an FLR */
 }
 
+static bool ptl_gsc_supports_pxp(struct xe_gt *gt)
+{
+	struct xe_uc_fw_version *ver = &gt->uc.gsc.fw.versions.found[XE_UC_FW_VER_RELEASE];
+
+	/*
+	 * On PTL, older GSC FWs have a bug that can cause them to crash during
+	 * PXP invalidation events, which leads to a complete loss of power
+	 * management on the media GT. Therefore, we can't use PXP on FWs that
+	 * have this bug, which was fixed in PTL GSC build 105.0.0.1396.
+	 */
+
+	/* PTL GSC must have version 105.x.x */
+	if (ver->major != 105)
+		return false;
+
+	/* The bug only affects PTL GSC 105.0.0.xxxx builds*/
+	if (ver->minor > 0 || ver->patch > 0)
+		return true;
+
+	if (ver->build < 1396) {
+		drm_info(&gt_to_xe(gt)->drm,
+			 "PXP requires PTL GSC build 105.0.0.1396 or newer\n");
+		return false;
+	}
+
+	return true;
+}
+
 /**
  * xe_pxp_init - initialize PXP support
  * @xe: the xe_device structure
@@ -432,17 +460,8 @@ int xe_pxp_init(struct xe_device *xe)
 		return 0;
 	}
 
-	/*
-	 * On PTL, older GSC FWs have a bug that can cause them to crash during
-	 * PXP invalidation events, which leads to a complete loss of power
-	 * management on the media GT. Therefore, we can't use PXP on FWs that
-	 * have this bug, which was fixed in PTL GSC build 1396.
-	 */
-	if (xe->info.platform == XE_PANTHERLAKE &&
-	    gt->uc.gsc.fw.versions.found[XE_UC_FW_VER_RELEASE].build < 1396) {
-		drm_info(&xe->drm, "PXP requires PTL GSC build 1396 or newer\n");
+	if (xe->info.platform == XE_PANTHERLAKE && !ptl_gsc_supports_pxp(gt))
 		return 0;
-	}
 
 	pxp = drmm_kzalloc(&xe->drm, sizeof(struct xe_pxp), GFP_KERNEL);
 	if (!pxp) {
