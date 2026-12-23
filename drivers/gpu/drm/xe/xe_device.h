@@ -190,6 +190,15 @@ static inline bool xe_device_has_mert(const struct xe_device *xe)
 	return xe->info.has_mert;
 }
 
+static inline bool xe_device_has_vram_page_offline(const struct xe_device *xe)
+{
+	/*
+	 * TODO: Replace with xe->info.has_vram_page_offline once the feature flag is
+	 * plumbed through device info.
+	 */
+	return xe->info.platform == XE_CRESCENTISLAND;
+}
+
 static inline bool xe_device_is_in_reset(struct xe_device *xe)
 {
 	return atomic_read(&xe->in_reset);
