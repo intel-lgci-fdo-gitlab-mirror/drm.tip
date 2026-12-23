@@ -1429,6 +1429,7 @@ void xe_device_exit(void)
  */
 int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 {
+	struct xe_tile *tile;
 	struct xe_gt *gt;
 	u8 id;
 	int err;
@@ -1466,6 +1467,13 @@ int xe_device_suspend(struct xe_device *xe, bool hibernate, bool flr)
 
 	for_each_gt(gt, xe, id)
 		xe_force_wake_assert_settled(gt_to_fw(gt));
+
+	/*
+	 * From here on the HW may be powered off at any time, while deferred
+	 * teardown work can still run: stop touching the HW from GGTT removals.
+	 */
+	for_each_tile(tile, xe, id)
+		xe_ggtt_suspend(tile->mem.ggtt);
 
 	xe_irq_suspend(xe);
 
@@ -1508,6 +1516,13 @@ int xe_device_resume(struct xe_device *xe, bool flr)
 
 	for_each_tile(tile, xe, id)
 		xe_wa_apply_tile_workarounds(tile);
+
+	/*
+	 * Once the HW is accessible, before restoring BOs and reinitializing
+	 * the GTs, complete the GGTT node removals deferred by suspend.
+	 */
+	for_each_tile(tile, xe, id)
+		xe_ggtt_resume_early(tile->mem.ggtt);
 
 	if (flr) {
 		err = xe_bo_restore_map(xe);
