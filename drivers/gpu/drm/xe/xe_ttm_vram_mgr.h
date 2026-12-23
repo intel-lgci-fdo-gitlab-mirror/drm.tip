@@ -37,6 +37,7 @@ int xe_ttm_vram_restore_page(struct xe_device *xe, u64 addr);
 int xe_ttm_vram_reserve_vf_page(struct xe_tile *tile, u64 addr, bool permanent);
 int xe_ttm_vram_inject_fault(struct xe_device *xe);
 int xe_ttm_vram_get_retired_pages(struct xe_device *xe, struct drm_ras_retired_pages *list);
+unsigned long xe_ttm_vram_decay_gc_period(struct xe_ttm_vram_mgr *mgr);
 
 static inline struct xe_ttm_vram_mgr_resource *
 to_xe_ttm_vram_mgr_resource(struct ttm_resource *res)

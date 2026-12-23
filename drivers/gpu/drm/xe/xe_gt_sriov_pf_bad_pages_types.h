@@ -25,8 +25,12 @@ struct xe_gt_sriov_pf_bad_page {
 	u32 vf_pfn;
 	/** @status: last known retirement status (see GUC_RELAY_OFFLINE_PAGE_STATUS) */
 	u32 status;
+	/** @last_seen: jiffies of the report that recorded the page */
+	unsigned long last_seen;
 	/** @notified: the VF was notified or will learn about the page at its init */
 	bool notified;
+	/** @permanent: reported again or permanently bad, never restored by decay */
+	bool permanent;
 };
 
 /**

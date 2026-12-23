@@ -47,6 +47,8 @@ struct xe_gt_sriov_pf_workers {
 	struct work_struct restart;
 	/** @bad_pages: worker that notifies VFs about new bad pages in their LMEM */
 	struct delayed_work bad_pages;
+	/** @bad_pages_decay: worker that restores expired soft-offlined VF pages */
+	struct delayed_work bad_pages_decay;
 };
 
 /**

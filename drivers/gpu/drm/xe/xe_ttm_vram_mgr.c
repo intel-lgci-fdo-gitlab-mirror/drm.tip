@@ -254,8 +254,6 @@ static void xe_ttm_vram_release_queued_page(struct xe_ttm_vram_mgr *mgr,
  *
  * Called with @mgr->lock held.
  */
-static unsigned long xe_ttm_vram_decay_gc_period(struct xe_ttm_vram_mgr *mgr);
-
 static void xe_ttm_vram_retry_queued_pages(struct xe_ttm_vram_mgr *mgr)
 {
 	struct xe_ttm_vram_offline_resource *pos, *n;
@@ -387,7 +385,13 @@ static const struct ttm_resource_manager_func xe_ttm_vram_mgr_func = {
 	.debug	= xe_ttm_vram_mgr_debug
 };
 
-static unsigned long xe_ttm_vram_decay_gc_period(struct xe_ttm_vram_mgr *mgr)
+/**
+ * xe_ttm_vram_decay_gc_period() - Polling period for soft-offline decay.
+ * @mgr: the &xe_ttm_vram_mgr providing the decay interval
+ *
+ * Return: period in jiffies between checks for expired soft-offlined pages.
+ */
+unsigned long xe_ttm_vram_decay_gc_period(struct xe_ttm_vram_mgr *mgr)
 {
 	unsigned long decay = mgr->decay_interval_jiffies;
 	unsigned long period = decay / 8;
@@ -1025,7 +1029,8 @@ retry:
 
 	/* Deferred put outside lock to avoid recursive deadlock */
 	if (vf_pbo) {
-		ret = xe_gt_sriov_pf_bad_pages_add(vf_pbo->tile->primary_gt, vf_pbo, addr);
+		ret = xe_gt_sriov_pf_bad_pages_add(vf_pbo->tile->primary_gt, vf_pbo, addr,
+						   permanent);
 		xe_bo_put(vf_pbo);
 		/* the VF LMEM was released meanwhile, the page is now PF memory */
 		if (ret == -ENOENT) {
