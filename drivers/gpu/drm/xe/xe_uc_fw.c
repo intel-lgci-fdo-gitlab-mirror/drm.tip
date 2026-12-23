@@ -151,6 +151,7 @@ struct fw_blobs_by_type {
 #define XE_GSC_FIRMWARE_DEFS(fw_def, major_ver)		\
 	fw_def(NOVALAKE_P,	ANY,			major_ver(xe,	nvl,	108, 1, 0))	\
 	fw_def(NOVALAKE_S,	ANY,			major_ver(xe,	nvl,	108, 1, 0))	\
+	fw_def(PANTHERLAKE,	PANTHERLAKE_WCL,	major_ver(xe,	wcl,	105, 1, 0))	\
 	fw_def(PANTHERLAKE,	ANY,			major_ver(xe,	ptl,	105, 1, 0))	\
 	fw_def(LUNARLAKE,	ANY,			major_ver(xe,	lnl,	104, 1, 0))	\
 	fw_def(METEORLAKE,	ANY,			major_ver(i915,	mtl,	102, 1, 0))
