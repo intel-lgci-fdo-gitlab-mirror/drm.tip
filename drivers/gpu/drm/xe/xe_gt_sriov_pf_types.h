@@ -8,6 +8,7 @@
 
 #include <linux/types.h>
 
+#include "xe_gt_sriov_pf_bad_pages_types.h"
 #include "xe_gt_sriov_pf_config_types.h"
 #include "xe_gt_sriov_pf_control_types.h"
 #include "xe_gt_sriov_pf_migration_types.h"
@@ -33,6 +34,9 @@ struct xe_gt_sriov_metadata {
 
 	/** @migration: per-VF migration data. */
 	struct xe_gt_sriov_migration_data migration;
+
+	/** @bad_pages: per-VF bad pages in the VF's LMEM. */
+	struct xe_gt_sriov_pf_bad_pages bad_pages;
 };
 
 /**

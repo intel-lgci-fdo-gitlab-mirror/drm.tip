@@ -16,6 +16,7 @@
 #include "xe_device.h"
 #include "xe_ggtt.h"
 #include "xe_gt.h"
+#include "xe_gt_sriov_pf_bad_pages.h"
 #include "xe_gt_sriov_pf_config.h"
 #include "xe_gt_sriov_pf_helpers.h"
 #include "xe_gt_sriov_pf_policy.h"
@@ -1737,6 +1738,7 @@ static int pf_provision_vf_lmem(struct xe_gt *gt, unsigned int vfid, u64 size)
 		if (xe_device_has_lmtt(xe))
 			pf_reset_vf_lmtt(xe, vfid);
 		pf_release_vf_config_lmem(gt, config);
+		xe_gt_sriov_pf_bad_pages_release(gt, vfid);
 	}
 	xe_gt_assert(gt, !config->lmem_obj);
 
@@ -1751,7 +1753,8 @@ static int pf_provision_vf_lmem(struct xe_gt *gt, unsigned int vfid, u64 size)
 					 (alignment == SZ_2M ? XE_BO_FLAG_NEEDS_2M : 0) |
 					 XE_BO_FLAG_PINNED |
 					 XE_BO_FLAG_PINNED_LATE_RESTORE |
-					 XE_BO_FLAG_FORCE_USER_VRAM);
+					 XE_BO_FLAG_FORCE_USER_VRAM |
+					 XE_BO_FLAG_SRIOV_VF_LMEM);
 	if (IS_ERR(bo))
 		return PTR_ERR(bo);
 
@@ -1952,6 +1955,51 @@ struct xe_bo *xe_gt_sriov_pf_config_get_lmem_obj(struct xe_gt *gt, unsigned int 
 	guard(mutex)(xe_gt_sriov_pf_master_mutex(gt));
 
 	return xe_bo_get(pf_get_vf_config_lmem_obj(gt, vfid));
+}
+
+/**
+ * xe_gt_sriov_pf_config_find_lmem_owner() - Find the VF whose LMEM is backed by a BO.
+ * @gt: the primary &xe_gt of the tile
+ * @bo: the &xe_bo to look for
+ *
+ * This function can only be called on PF with the master mutex held.
+ *
+ * Return: VF identifier, or 0 if @bo doesn't back the LMEM of any VF.
+ */
+unsigned int xe_gt_sriov_pf_config_find_lmem_owner(struct xe_gt *gt, struct xe_bo *bo)
+{
+	unsigned int n, totalvfs = xe_gt_sriov_pf_get_totalvfs(gt);
+
+	xe_gt_assert(gt, xe_gt_is_main_type(gt));
+	lockdep_assert_held(xe_gt_sriov_pf_master_mutex(gt));
+
+	for (n = 1; n <= totalvfs; n++)
+		if (pf_pick_vf_config(gt, n)->lmem_obj == bo)
+			return n;
+
+	return 0;
+}
+
+/**
+ * xe_gt_sriov_pf_config_query_lmem_bad_pages() - Get bad pages in VF's LMEM.
+ * @gt: the primary &xe_gt of the tile
+ * @vfid: the VF identifier (can't be PF)
+ * @start: lowest VF PFN to report
+ * @limit: maximum number of entries to copy
+ * @pfns: placeholder for VF-relative PFNs (0-based within the VF's LMEM)
+ * @remaining: placeholder for the number of pages above the last copied one
+ *
+ * This function can only be called on PF.
+ *
+ * Return: number of copied entries.
+ */
+int xe_gt_sriov_pf_config_query_lmem_bad_pages(struct xe_gt *gt, unsigned int vfid,
+					       u32 start, u32 limit, u32 *pfns, u32 *remaining)
+{
+	xe_gt_assert(gt, vfid);
+	xe_gt_assert(gt, xe_gt_is_main_type(gt));
+
+	return xe_gt_sriov_pf_bad_pages_query(gt, vfid, start, limit, pfns, remaining);
 }
 
 static u64 pf_query_free_lmem(struct xe_gt *gt)
@@ -2987,6 +3035,8 @@ static void pf_release_vf_config(struct xe_gt *gt, unsigned int vfid)
 			released = pf_release_vf_config_lmem(gt, config);
 			if (released && xe_device_has_lmtt(xe))
 				pf_update_vf_lmtt(xe, vfid);
+			if (released)
+				xe_gt_sriov_pf_bad_pages_release(gt, vfid);
 		}
 	}
 	pf_release_config_ctxs(gt, config);

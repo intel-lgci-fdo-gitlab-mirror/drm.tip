@@ -21,6 +21,7 @@
 #include "xe_configfs.h"
 #include "xe_device.h"
 #include "xe_exec_queue.h"
+#include "xe_gt_sriov_pf_bad_pages.h"
 #include "xe_lrc.h"
 #include "xe_mmio.h"
 #include "xe_pm.h"
@@ -934,17 +935,20 @@ static struct xe_bo *xe_ttm_vram_block_owner_get(struct xe_device *xe,
 	return xe_bo_get_unless_zero(bo) ? bo : NULL;
 }
 
+/* @vf_lmem: let the PF track pages of a VF LMEM object instead of purging it */
 static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 					    struct xe_ttm_vram_mgr *vram_mgr, struct gpu_buddy *mm,
-					    bool permanent)
+					    bool permanent, bool vf_lmem)
 {
 	struct xe_ttm_vram_offline_resource *nentry;
 	struct xe_bo *pbo_to_put = NULL;
+	struct xe_bo *vf_pbo = NULL;
 	struct xe_bo *pbo = NULL;
 	struct gpu_buddy_block *block;
 	u64 size = PAGE_SIZE;
 	int ret = 0;
 
+retry:
 	scoped_guard(mutex, &vram_mgr->lock) {
 		if (xe_ttm_vram_page_already_processed(vram_mgr, addr))
 			return -EEXIST;
@@ -967,6 +971,13 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 
 		if (block) {
 			pbo = xe_ttm_vram_block_owner_get(xe, block);
+
+			/* VF LMEM is retired by the VF, PF never purges or reserves it */
+			if (pbo && vf_lmem && (pbo->flags & XE_BO_FLAG_SRIOV_VF_LMEM)) {
+				kfree(nentry);
+				vf_pbo = pbo;
+				break;
+			}
 
 			/*
 			 * Critical kernel BO? Best-effort check without resv lock;
@@ -1013,6 +1024,17 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
 	}
 
 	/* Deferred put outside lock to avoid recursive deadlock */
+	if (vf_pbo) {
+		ret = xe_gt_sriov_pf_bad_pages_add(vf_pbo->tile->primary_gt, vf_pbo, addr);
+		xe_bo_put(vf_pbo);
+		/* the VF LMEM was released meanwhile, the page is now PF memory */
+		if (ret == -ENOENT) {
+			vf_lmem = false;
+			goto retry;
+		}
+		return ret;
+	}
+
 	if (pbo_to_put) {
 		xe_bo_put(pbo_to_put);
 		/* -EIO tells the caller that the device needs a reset */
@@ -1128,9 +1150,31 @@ int xe_ttm_vram_handle_addr_fault(struct xe_device *xe, u64 addr, bool permanent
 	}
 
 	/* Reserve page at address */
-	return xe_ttm_vram_reserve_page_at_addr(xe, addr - vr->dpa_base, vram_mgr, mm, permanent);
+	return xe_ttm_vram_reserve_page_at_addr(xe, addr - vr->dpa_base, vram_mgr, mm, permanent,
+						true);
 }
 EXPORT_SYMBOL(xe_ttm_vram_handle_addr_fault);
+
+/**
+ * xe_ttm_vram_reserve_vf_page() - Reserve a bad page of a released VF LMEM.
+ * @tile: the &xe_tile whose VRAM contains the page
+ * @addr: bad page address, relative to the tile's VRAM region
+ * @permanent: true if the page must never be eligible for decay-based
+ * reinstatement
+ *
+ * Reserve a bad page that was tracked for a VF, once the VF LMEM object is
+ * released, like any other bad page of the PF. If the blocks of the released
+ * object are not freed yet, the reservation is completed once they are.
+ *
+ * Return: 0 on success or a negative error code on failure.
+ */
+int xe_ttm_vram_reserve_vf_page(struct xe_tile *tile, u64 addr, bool permanent)
+{
+	struct xe_ttm_vram_mgr *vram_mgr = &tile->mem.vram->ttm;
+
+	return xe_ttm_vram_reserve_page_at_addr(tile_to_xe(tile), ALIGN_DOWN(addr, PAGE_SIZE),
+						vram_mgr, &vram_mgr->mm, permanent, false);
+}
 
 /**
  * xe_ttm_vram_restore_page - Return an offlined VRAM page to the allocator
