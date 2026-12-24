@@ -72,6 +72,7 @@
 
 #define XE_GGTT_FLAGS_64K	BIT(0)
 #define XE_GGTT_FLAGS_ONLINE	BIT(1)
+#define XE_GGTT_FLAGS_SUSPENDED	BIT(2)
 
 #define XE_GGTT_NUM_4M_CHUNKS	(SZ_4G / SZ_4M)
 
@@ -90,6 +91,12 @@ struct xe_ggtt_node {
 	struct work_struct delayed_removal_work;
 	/** @invalidate_on_remove: If it needs invalidation upon removal */
 	bool invalidate_on_remove;
+	/**
+	 * @pending_link: Link in &xe_ggtt.pending_clear, used for nodes whose
+	 * removal was requested while the device was system suspended.
+	 * Protected by &xe_ggtt.lock.
+	 */
+	struct list_head pending_link;
 };
 
 /**
@@ -129,6 +136,8 @@ struct xe_ggtt {
 	 * - %XE_GGTT_FLAGS_64K - if PTE size is 64K. Otherwise, regular is 4K.
 	 * - %XE_GGTT_FLAGS_ONLINE - is GGTT online, protected by ggtt->lock
 	 *   after init
+	 * - %XE_GGTT_FLAGS_SUSPENDED - device is system suspended (HW must not
+	 *   be touched), protected by ggtt->lock
 	 */
 	unsigned int flags;
 	/** @scratch: Internal object allocation used as a scratch page */
@@ -152,6 +161,12 @@ struct xe_ggtt {
 	unsigned int access_count;
 	/** @wq: Dedicated unordered work queue to process node removals */
 	struct workqueue_struct *wq;
+	/**
+	 * @pending_clear: Nodes removed while %XE_GGTT_FLAGS_SUSPENDED was set.
+	 * They stay allocated in @mm, so their range can't be reused, until
+	 * xe_ggtt_resume_early() scrubs the PTEs. Protected by @lock.
+	 */
+	struct list_head pending_clear;
 #ifdef CONFIG_PCI_IOV
 	/** @shareable_size: Size of the GGTT range reserved for sharing with VFs */
 	u64 shareable_size;
@@ -508,6 +523,8 @@ static void ggtt_init_generic(struct xe_ggtt *ggtt, u64 start, u64 size)
 {
 	struct xe_device *xe = tile_to_xe(ggtt->tile);
 
+	INIT_LIST_HEAD(&ggtt->pending_clear);
+
 	if (IS_SRIOV_PF(xe))
 		ggtt_init_shared(ggtt, start, size);
 	else if (IS_SRIOV_VF(xe) && ggtt_needs_low_4m_wa(ggtt))
@@ -567,13 +584,28 @@ static bool ggtt_vf_low_4m_usable(struct xe_ggtt *ggtt, u64 start, u64 size)
 	return true;
 }
 
+static bool ggtt_node_remove_locked(struct xe_ggtt_node *node);
+
 static void dev_fini_ggtt(void *arg)
 {
 	struct xe_ggtt *ggtt = arg;
+	struct xe_ggtt_node *node, *tmp;
 
+	/*
+	 * Leave the suspended state too: the device may be unbound without ever
+	 * having resumed, and nothing would complete later deferred removals.
+	 */
 	scoped_guard(mutex, &ggtt->lock)
-		ggtt->flags &= ~XE_GGTT_FLAGS_ONLINE;
+		ggtt->flags &= ~(XE_GGTT_FLAGS_ONLINE | XE_GGTT_FLAGS_SUSPENDED);
 	drain_workqueue(ggtt->wq);
+
+	/* Drop removals deferred by a system suspend; no HW access at teardown. */
+	scoped_guard(mutex, &ggtt->lock) {
+		list_for_each_entry_safe(node, tmp, &ggtt->pending_clear, pending_link) {
+			list_del(&node->pending_link);
+			ggtt_node_remove_locked(node);
+		}
+	}
 }
 
 /**
@@ -881,13 +913,15 @@ static void ggtt_node_fini(struct xe_ggtt_node *node)
 	kfree(node);
 }
 
-static void ggtt_node_remove(struct xe_ggtt_node *node)
+/* Release @node and return whether the GGTT TLBs need to be invalidated */
+static bool ggtt_node_remove_locked(struct xe_ggtt_node *node)
 {
 	struct xe_ggtt *ggtt = node->ggtt;
-	bool bound;
+	bool bound = ggtt->flags & XE_GGTT_FLAGS_ONLINE;
+	bool invalidate = bound && node->invalidate_on_remove;
 
-	mutex_lock(&ggtt->lock);
-	bound = ggtt->flags & XE_GGTT_FLAGS_ONLINE;
+	lockdep_assert_held(&ggtt->lock);
+
 	if (bound) {
 		xe_ggtt_clear(ggtt, xe_ggtt_node_addr(node), xe_ggtt_node_size(node));
 		/* Return a released VF range's low-4MB PTEs to the PF dummy page */
@@ -897,14 +931,33 @@ static void ggtt_node_remove(struct xe_ggtt_node *node)
 	}
 	drm_mm_remove_node(&node->base);
 	node->base.size = 0;
-	if (bound && node->invalidate_on_remove) {
+	ggtt_node_fini(node);
+
+	return invalidate;
+}
+
+static void ggtt_node_remove(struct xe_ggtt_node *node)
+{
+	struct xe_ggtt *ggtt = node->ggtt;
+
+	guard(mutex)(&ggtt->lock);
+
+	if (ggtt->flags & XE_GGTT_FLAGS_SUSPENDED) {
+		/*
+		 * The device is suspended or being reset and its MMIO may be
+		 * gone, with no way to wake it through runtime PM. Keep the
+		 * node allocated so the range is not reused with a stale PTE,
+		 * and scrub it on resume.
+		 */
+		list_add_tail(&node->pending_link, &ggtt->pending_clear);
+		return;
+	}
+
+	if (ggtt_node_remove_locked(node)) {
 		xe_ggtt_invalidate(ggtt);
 		/* Drain engine TLBs so a recycled range can't hit a stale entry. */
 		xe_ggtt_invalidate_engine(ggtt);
 	}
-	mutex_unlock(&ggtt->lock);
-
-	ggtt_node_fini(node);
 }
 
 static void ggtt_node_remove_work_func(struct work_struct *work)
@@ -940,6 +993,45 @@ void xe_ggtt_node_remove(struct xe_ggtt_node *node, bool invalidate)
 		xe_pm_runtime_put(xe);
 	} else {
 		queue_work(ggtt->wq, &node->delayed_removal_work);
+	}
+}
+
+/**
+ * xe_ggtt_suspend - Stop touching the HW on GGTT node removal
+ * @ggtt: the &xe_ggtt
+ *
+ * To be called once the GT is stopped and before the device is powered off.
+ * Node removals requested afterwards are deferred until xe_ggtt_resume_early().
+ */
+void xe_ggtt_suspend(struct xe_ggtt *ggtt)
+{
+	guard(mutex)(&ggtt->lock);
+	ggtt->flags |= XE_GGTT_FLAGS_SUSPENDED;
+}
+
+/**
+ * xe_ggtt_resume_early - Complete the node removals deferred by suspend
+ * @ggtt: the &xe_ggtt
+ *
+ * To be called once the HW is accessible, before restoring BOs and
+ * reinitializing the GTs, so that a failure in those steps doesn't leave
+ * removals piling up.
+ */
+void xe_ggtt_resume_early(struct xe_ggtt *ggtt)
+{
+	struct xe_ggtt_node *node, *tmp;
+
+	guard(mutex)(&ggtt->lock);
+
+	ggtt->flags &= ~XE_GGTT_FLAGS_SUSPENDED;
+
+	/*
+	 * No TLB invalidation needed: as for xe_ggtt_resume(), TLBs are cold
+	 * and GuC is reset and reloaded in xe_gt_resume().
+	 */
+	list_for_each_entry_safe(node, tmp, &ggtt->pending_clear, pending_link) {
+		list_del(&node->pending_link);
+		ggtt_node_remove_locked(node);
 	}
 }
 
@@ -1414,9 +1506,6 @@ static int __xe_ggtt_insert_bo_at(struct xe_ggtt *ggtt, struct xe_bo *bo,
 	u8 tile_id = ggtt->tile->id;
 	int err;
 
-	if (xe_bo_is_vram(bo) && ggtt->flags & XE_GGTT_FLAGS_64K)
-		alignment = SZ_64K;
-
 	if (XE_WARN_ON(bo->ggtt_node[tile_id])) {
 		/* Someone's already inserted this BO in the GGTT */
 		xe_tile_assert(ggtt->tile, bo->ggtt_node[tile_id]->base.size == xe_bo_size(bo));
@@ -1437,6 +1526,10 @@ static int __xe_ggtt_insert_bo_at(struct xe_ggtt *ggtt, struct xe_bo *bo,
 	}
 
 	mutex_lock(&ggtt->lock);
+
+	if (xe_bo_is_vram(bo) && ggtt->flags & XE_GGTT_FLAGS_64K)
+		alignment = SZ_64K;
+
 	/*
 	 * When inheriting the initial framebuffer, the framebuffer is
 	 * physically located at VRAM address 0, and usually at GGTT address 0 too.
