@@ -2414,6 +2414,35 @@ static int dsc_compute_compressed_bpp(struct intel_atomic_state *state,
 		if (!intel_dp_get_connector_max_link_config(connector, limits, &max_link_config))
 			return -EINVAL;
 
+		/*
+		 * The link config search is bypassed, so check here that the
+		 * stream fits the symbol TG, if it is used with the max link
+		 * config.
+		 */
+		if (intel_dp_use_symbol_tg(connector, false,
+					   drm_dp_is_uhbr_rate(max_link_config.rate))) {
+			const struct drm_display_mode *adjusted_mode =
+				&pipe_config->hw.adjusted_mode;
+			int num_joined_pipes = intel_crtc_num_joined_pipes(pipe_config);
+			int dsc_slice_count =
+				intel_dp_dsc_get_slice_count(connector,
+							     adjusted_mode->crtc_clock,
+							     adjusted_mode->crtc_hdisplay,
+							     num_joined_pipes);
+
+			if (!dsc_slice_count ||
+			    !is_bw_sufficient_for_dsc_config(connector, false,
+							     max_link_config.rate,
+							     max_link_config.lane_count,
+							     adjusted_mode->crtc_clock,
+							     adjusted_mode->hdisplay,
+							     adjusted_mode->htotal,
+							     dsc_slice_count,
+							     pipe_config->output_format,
+							     max_bpp_x16, 0))
+				return -EINVAL;
+		}
+
 		pipe_config->port_clock = max_link_config.rate;
 		pipe_config->lane_count = max_link_config.lane_count;
 
@@ -3023,6 +3052,34 @@ int intel_dp_config_required_rate(struct intel_connector *connector,
 	int link_bpp_x16 = crtc_state->dsc.compression_enable ?
 		crtc_state->dsc.compressed_bpp_x16 :
 		fxp_q4_from_int(crtc_state->pipe_bpp);
+	int dsc_slice_count = 0;
+	bool is_mst = intel_crtc_has_type(crtc_state, INTEL_OUTPUT_DP_MST);
+	int required_rate;
+
+	if (crtc_state->dsc.compression_enable) {
+		const struct drm_dsc_config *vdsc_cfg = &crtc_state->dsc.config;
+
+		dsc_slice_count = intel_dsc_line_slice_count(&crtc_state->dsc.slice_config);
+		/*
+		 * The slice config isn't fully read out from the HW, in that
+		 * case get the slice count from the read out PPS.
+		 */
+		if (!dsc_slice_count && vdsc_cfg->slice_width)
+			dsc_slice_count = DIV_ROUND_UP(vdsc_cfg->pic_width,
+						       vdsc_cfg->slice_width);
+	}
+
+	required_rate = intel_dp_stream_link_required(connector, is_mst,
+						      crtc_state->port_clock,
+						      crtc_state->lane_count,
+						      adjusted_mode->crtc_clock,
+						      adjusted_mode->hdisplay,
+						      adjusted_mode->htotal,
+						      dsc_slice_count,
+						      crtc_state->output_format,
+						      link_bpp_x16, 0);
+	if (required_rate >= 0)
+		return required_rate;
 
 	return intel_dp_link_required(crtc_state->port_clock, crtc_state->lane_count,
 				      adjusted_mode->crtc_clock, adjusted_mode->hdisplay,
