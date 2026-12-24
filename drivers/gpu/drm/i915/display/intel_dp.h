@@ -16,6 +16,7 @@ enum port;
 struct drm_connector_state;
 struct drm_dp_desc;
 struct drm_dp_vsc_sdp;
+struct drm_display_mode;
 struct drm_encoder;
 struct drm_modeset_acquire_ctx;
 struct intel_atomic_state;
@@ -219,6 +220,14 @@ int intel_dp_dsc_min_src_input_bpc(void);
 int intel_dp_dsc_min_src_compressed_bpp(void);
 int intel_dp_compute_min_hblank(struct intel_crtc_state *crtc_state,
 				const struct drm_connector_state *conn_state);
+bool intel_dp_use_symbol_tg(const struct intel_connector *connector,
+			    bool is_mst, bool is_uhbr);
+int intel_dp_symbol_tg_bw_params(struct intel_dp *intel_dp,
+				 int hdisplay, int htotal,
+				 int link_bpp_x16, int dsc_slice_count,
+				 enum intel_output_format output_format,
+				 bool is_uhbr, unsigned long bw_overhead_flags,
+				 int *bw_bpp_x16, int *bw_overhead);
 int intel_dp_stream_link_required(struct intel_connector *connector, bool is_mst,
 				  int link_clock, int lane_count,
 				  int mode_clock, int mode_hdisplay, int mode_htotal,
