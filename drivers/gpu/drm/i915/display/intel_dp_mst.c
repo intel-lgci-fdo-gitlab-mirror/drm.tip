@@ -1528,6 +1528,7 @@ mst_connector_mode_valid_ctx(struct drm_connector *_connector,
 	struct drm_dp_mst_topology_mgr *mgr = &intel_dp->mst.mgr;
 	struct drm_dp_mst_port *port = connector->mst.port;
 	int max_rate, mode_rate, max_lanes, max_link_clock;
+	int est_slice_count = 0;
 	unsigned long bw_overhead_flags =
 		DRM_DP_BW_OVERHEAD_MST | DRM_DP_BW_OVERHEAD_SSC_REF_CLK;
 	int min_link_bpp_x16 = fxp_q4_from_int(18);
@@ -1570,10 +1571,23 @@ mst_connector_mode_valid_ctx(struct drm_connector *_connector,
 
 	max_rate = intel_dp_max_link_data_rate(intel_dp,
 					       max_link_clock, max_lanes);
-	mode_rate = intel_dp_link_required(max_link_clock, max_lanes,
-					   mode->clock, mode->hdisplay,
-					   min_link_bpp_x16,
-					   bw_overhead_flags);
+	/*
+	 * The compressed stream's slice count depends on the joiner candidate,
+	 * use the one for a single pipe as an estimate in the compressed case.
+	 */
+	if (supports_dsc && connector->mst.port->passthrough_aux)
+		est_slice_count = intel_dp_dsc_get_slice_count(connector,
+							       mode->clock,
+							       mode->hdisplay, 1);
+
+	mode_rate = intel_dp_stream_link_required(connector, true,
+						  max_link_clock, max_lanes,
+						  mode->clock, mode->hdisplay,
+						  mode->htotal,
+						  est_slice_count,
+						  INTEL_OUTPUT_FORMAT_RGB,
+						  min_link_bpp_x16,
+						  bw_overhead_flags);
 
 	if (!intel_dp_can_support_m_n(display, NULL, mode->clock, max_link_clock)) {
 		*status = MODE_CLOCK_HIGH;
@@ -1628,9 +1642,10 @@ mst_connector_mode_valid_ctx(struct drm_connector *_connector,
 			if (!drm_dp_is_uhbr_rate(max_link_clock))
 				bw_overhead_flags |= DRM_DP_BW_OVERHEAD_FEC;
 
-			dsc = intel_dp_mode_valid_with_dsc(connector,
+			dsc = intel_dp_mode_valid_with_dsc(connector, true,
 							   max_link_clock, max_lanes,
 							   target_clock, mode->hdisplay,
+							   mode->htotal,
 							   num_joined_pipes,
 							   INTEL_OUTPUT_FORMAT_RGB, pipe_bpp,
 							   bw_overhead_flags);
