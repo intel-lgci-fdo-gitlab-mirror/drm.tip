@@ -1376,6 +1376,9 @@ void intel_connector_debugfs_add(struct intel_connector *connector)
 	    connector_type == DRM_MODE_CONNECTOR_eDP) {
 		debugfs_create_file("i915_joiner_force_enable", 0644, root,
 				    connector, &i915_joiner_fops);
+
+		debugfs_create_bool("i915_dp_disable_symbol_tg", 0644, root,
+				    &connector->dp.disable_symbol_tg);
 	}
 
 	if (connector_type == DRM_MODE_CONNECTOR_DSI ||
