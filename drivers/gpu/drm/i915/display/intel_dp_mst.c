@@ -486,7 +486,7 @@ int intel_dp_mtp_tu_compute_config(struct intel_atomic_state *state,
 		return slots;
 	}
 
-	intel_dp_check_m_n_ratio(crtc_state, &crtc_state->dp_m_n);
+	intel_dp_check_m_n_ratio(connector, crtc_state, &crtc_state->dp_m_n);
 
 	if (!dsc)
 		crtc_state->pipe_bpp = fxp_q4_to_int(bpp_x16);
@@ -1649,7 +1649,9 @@ mst_connector_mode_valid_ctx(struct drm_connector *_connector,
 						  min_link_bpp_x16,
 						  bw_overhead_flags);
 
-	if (!intel_dp_can_support_m_n(display, NULL, mode->clock, max_link_clock)) {
+	/* The symbol based timing generator has no Link M/N ratio limit */
+	if (!intel_dp_use_symbol_tg(connector, true, drm_dp_is_uhbr_rate(max_link_clock)) &&
+	    !intel_dp_can_support_m_n(connector, NULL, mode->clock, max_link_clock)) {
 		*status = MODE_CLOCK_HIGH;
 		return 0;
 	}
