@@ -1303,13 +1303,18 @@ bool intel_dp_has_dsc(const struct intel_connector *connector)
 	return true;
 }
 
-/* The symbol based timing generator is used for 8b/10b MST and 128b/132b SST/MST */
+/*
+ * The symbol based timing generator is used for 8b/10b MST and 128b/132b
+ * SST/MST, unless disabled by the i915_dp_disable_symbol_tg connector debugfs
+ * knob.
+ */
 bool intel_dp_use_symbol_tg(const struct intel_connector *connector,
 			    bool is_mst, bool is_uhbr)
 {
 	struct intel_display *display = to_intel_display(connector);
 
-	return HAS_DP_SYMBOL_TG(display) && (is_mst || is_uhbr);
+	return HAS_DP_SYMBOL_TG(display) && !connector->dp.disable_symbol_tg &&
+		(is_mst || is_uhbr);
 }
 
 static int
